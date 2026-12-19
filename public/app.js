@@ -92,7 +92,7 @@ async function loadGrid() {
   gridData = g;
   if (g.stale.includes('fuel')) failing.add('grid-stale'); else failing.delete('grid-stale'); setStatus();
   $('total').textContent = g.totalMw ? (g.totalMw / 1000).toFixed(1) : '–';
-  $('exports').innerHTML = g.exportsMw ? `and exporting<br>${gw(g.exportsMw)} GW` : '';
+  $('exports').innerHTML = g.exportsMw ? `Export<br>${gw(g.exportsMw)} GW` : '';
   const top = Math.max(...g.mix.map((m) => m.mw), 1);
   $('mix').innerHTML = g.mix.map((m) => `<div class="fuel${m.mw ? '' : ' zero'}" data-fuel="${esc(m.key)}"><span>${esc(m.label)}</span><div class="bar"><i style="width:${(m.mw / top) * 100}%;background:var(--${m.key}, var(--text))"></i></div><b>${gw(m.mw)}</b><small>${m.pct.toFixed(0)}%</small></div>`).join('');
   const chip = (id, idx) => { $(id).textContent = idx || ''; $(id).className = 'chip ' + String(idx || '').replace(/\s/g, ''); };
@@ -101,7 +101,7 @@ async function loadGrid() {
   $('ci-reg').textContent = r ? r.forecast : '–'; chip('ci-reg-idx', r?.index); $('ci-reg-name').textContent = r?.name || 'Local';
   $('links').innerHTML = g.interconnectors.map((c) => {
     const mw = Math.round(c.mw), dir = mw > 20 ? 'in' : mw < -20 ? 'out' : 'idle';
-    return `<div class="link ${dir}" data-link="${esc(c.country)}"><span>${esc(c.country)}</span><b>${gw(Math.abs(mw))} GW</b><small>${dir === 'in' ? '← sending us power' : dir === 'out' ? '→ taking our power' : 'nothing flowing'}</small></div>`;
+    return `<div class="link ${dir}" data-link="${esc(c.country)}"><span>${esc(c.country)}</span><b>${gw(Math.abs(mw))} GW</b><small>${dir === 'in' ? '← Import' : dir === 'out' ? '→ Export' : 'Idle'}</small></div>`;
   }).join('');
   const w = g.weather;
   $('weather').textContent = w && config.panels.weather !== false ? `${w.place}: ${Math.round(w.tempC)}°C · ${WMO[w.code] || ''} · wind ${Math.round(w.windMph)} mph ${COMPASS[Math.round(w.windDeg / 45) % 8]}` : '';
@@ -129,7 +129,8 @@ async function loadFreq() {
   const colour = off < 0.1 ? css('--good') : off < 0.2 ? css('--warn') : css('--bad');
   $('hz').textContent = hz.toFixed(3);
   const note = $('hz-note'); note.style.color = colour;
-  note.textContent = off < 0.02 ? 'in balance' : hz > 50 ? 'a little too much power' : 'a little too little power';
+  const mhz = Math.round((hz - 50) * 1000);
+  note.textContent = `${mhz > 0 ? '+' : mhz < 0 ? '−' : '±'}${Math.abs(mhz)} mHz · ${off < 0.1 ? 'Normal' : off < 0.2 ? (hz > 50 ? 'High' : 'Low') : 'Outside limits'}`;
   const lo = 49.8, hi = 50.2, px = (v) => ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * 400;
   $('hz-scale').innerHTML = `<rect x="0" y="16" width="400" height="10" rx="5" fill="${css('--line')}"/><rect x="${px(49.9)}" y="16" width="${px(50.1) - px(49.9)}" height="10" fill="${css('--good')}" opacity=".35"/>
     <line x1="200" x2="200" y1="10" y2="32" stroke="${css('--dim')}" stroke-width="2"/><circle cx="${px(hz)}" cy="21" r="10" fill="${colour}" stroke="${css('--card')}" stroke-width="3"/>
@@ -298,10 +299,10 @@ async function loadRail() {
   const s = rail.stats, n = (v) => (v == null ? '–' : v.toLocaleString('en-GB'));
   $('s-moving').textContent = n(s.moving);
   const diff = s.movingAnHourAgo == null ? null : s.moving - s.movingAnHourAgo;
-  $('s-moving-sub').textContent = diff == null ? '' : diff === 0 ? 'the same as an hour ago' : `${diff > 0 ? 'up' : 'down'} ${Math.abs(diff)} on an hour ago`;
-  $('s-ontime').innerHTML = s.onTimePct == null ? '–' : `${s.onTimePct}<sup>%</sup>`; $('s-ontime-sub').textContent = `${n(s.onTime)} of ${n(s.passenger)} trains`;
-  $('s-late').textContent = n(s.late15); $('s-late-sub').textContent = s.avgLate15 ? `on average ${s.avgLate15} min late` : '';
-  $('s-canx').textContent = n(s.cancelledToday); $('s-canx-sub').textContent = s.cancelledPct == null ? '' : `${s.cancelledPct}% of today's trains`;
+  $('s-moving-sub').textContent = diff == null ? '' : `${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${Math.abs(diff)} vs 1 h ago`;
+  $('s-ontime').innerHTML = s.onTimePct == null ? '–' : `${s.onTimePct}<sup>%</sup>`; $('s-ontime-sub').textContent = `${n(s.onTime)} of ${n(s.passenger)}`;
+  $('s-late').textContent = n(s.late15); $('s-late-sub').textContent = s.avgLate15 ? `avg ${s.avgLate15} min` : '';
+  $('s-canx').textContent = n(s.cancelledToday); $('s-canx-sub').textContent = s.cancelledPct == null ? '' : `${s.cancelledPct}% of today`;
   const d = rail.disruption, label = d ? (rail.sample ? 'Sample: ' : '') + d.level : '';
   $('disruption').hidden = $('ticker').hidden = !d;
   if (d) { $('disruption').firstElementChild.textContent = `${label} around ${d.where}`; $('disruption').lastElementChild.textContent = `${d.count} trains 15 minutes or more late`; $('ticker').firstElementChild.textContent = label; $('ticker').lastElementChild.textContent = d.text; }

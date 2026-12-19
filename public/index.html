@@ -18,8 +18,8 @@
   <section id="view-grid" class="view" hidden>
     <div class="col col-mix" data-panel="mix">
       <div class="card grow">
-        <h2>Britain's power, right now</h2>
-        <div class="demand"><b id="total">–</b><span>GW being used</span><em id="exports"></em></div>
+        <h2>Generation mix</h2>
+        <div class="demand"><b id="total">–</b><span>GW demand</span><em id="exports"></em></div>
         <div id="mix" class="mix"></div>
       </div>
     </div>
@@ -33,18 +33,18 @@
       <div class="card" data-panel="carbon">
         <h2>Carbon intensity</h2>
         <div class="carbon">
-          <div><b id="ci-nat">–</b><span>g CO₂ per kWh</span><i id="ci-nat-idx" class="chip"></i><small>Britain</small></div>
-          <div><b id="ci-reg">–</b><span>g CO₂ per kWh</span><i id="ci-reg-idx" class="chip"></i><small id="ci-reg-name">Local</small></div>
+          <div><b id="ci-nat">–</b><span>gCO₂/kWh</span><i id="ci-nat-idx" class="chip"></i><small>Britain</small></div>
+          <div><b id="ci-reg">–</b><span>gCO₂/kWh</span><i id="ci-reg-idx" class="chip"></i><small id="ci-reg-name">Local</small></div>
         </div>
       </div>
       <div class="card grow" data-panel="interconnectors">
-        <h2>Cables to our neighbours</h2>
+        <h2>Interconnectors</h2>
         <div id="links" class="links"></div>
       </div>
     </div>
     <div class="col col-hist" data-panel="history">
       <div class="card grow">
-        <h2>The last 24 hours</h2>
+        <h2>Last 24 h</h2>
         <svg id="history" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
         <div id="history-x" class="axis"></div>
       </div>
@@ -67,11 +67,11 @@
       <div class="tiles">
         <div class="card tile"><h2>Trains moving</h2><b id="s-moving">–</b><small id="s-moving-sub"></small></div>
         <div class="card tile good"><h2>On time</h2><b id="s-ontime">–</b><small id="s-ontime-sub"></small></div>
-        <div class="card tile warn"><h2>15 min or more late</h2><b id="s-late">–</b><small id="s-late-sub"></small></div>
+        <div class="card tile warn"><h2>15+ min late</h2><b id="s-late">–</b><small id="s-late-sub"></small></div>
         <div class="card tile bad"><h2>Cancelled today</h2><b id="s-canx">–</b><small id="s-canx-sub"></small></div>
       </div>
       <div class="card t-chart">
-        <h2>Trains on the move today <span>passenger (blue) and freight (violet)</span></h2>
+        <h2>Trains moving today <span>passenger · freight</span></h2>
         <svg id="day" viewBox="0 0 1000 120" preserveAspectRatio="none"></svg>
         <div class="axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
       </div>
