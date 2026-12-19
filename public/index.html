@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en-GB" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gridboard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <nav id="tabs" aria-label="Views"></nav>
+  <div id="status" hidden></div>
+  <div id="weather"></div>
+  <time id="clock"></time>
+</header>
+<button id="steam-alert" hidden><b>STEAM</b><span></span><i>Tap to follow</i></button>
+<main>
+  <section id="view-grid" class="view" hidden>
+    <div class="col col-mix" data-panel="mix">
+      <div class="card grow">
+        <h2>Britain's power, right now</h2>
+        <div class="demand"><b id="total">–</b><span>GW being used</span><em id="exports"></em></div>
+        <div id="mix" class="mix"></div>
+      </div>
+    </div>
+    <div class="col col-mid">
+      <div class="card" data-panel="frequency">
+        <h2>Grid frequency</h2>
+        <div class="freq"><b id="hz">–</b><span>Hz</span><em id="hz-note"></em></div>
+        <svg id="hz-scale" viewBox="0 0 400 46" preserveAspectRatio="none"></svg>
+        <svg id="hz-spark" viewBox="0 0 400 70" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="card" data-panel="carbon">
+        <h2>Carbon intensity</h2>
+        <div class="carbon">
+          <div><b id="ci-nat">–</b><span>g CO₂ per kWh</span><i id="ci-nat-idx" class="chip"></i><small>Britain</small></div>
+          <div><b id="ci-reg">–</b><span>g CO₂ per kWh</span><i id="ci-reg-idx" class="chip"></i><small id="ci-reg-name">Local</small></div>
+        </div>
+      </div>
+      <div class="card grow" data-panel="interconnectors">
+        <h2>Cables to our neighbours</h2>
+        <div id="links" class="links"></div>
+      </div>
+    </div>
+    <div class="col col-hist" data-panel="history">
+      <div class="card grow">
+        <h2>The last 24 hours</h2>
+        <svg id="history" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+        <div id="history-x" class="axis"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-trains" class="view" hidden>
+    <div class="t-map card">
+      <div id="disruption" hidden><b></b><span></span></div>
+      <canvas id="map"></canvas>
+      <div class="legend"><i style="background:#3ddc84"></i>On time <i style="background:#ffb648"></i>5+ <i style="background:#ff5d5d"></i>15+ min late <i style="background:#b18cff"></i>Freight</div>
+      <button id="map-area" class="map-btn"></button>
+    </div>
+    <div class="t-side">
+      <div class="board">
+        <div class="board-head"><span id="stn">–</span><small id="stn-sub">Departures</small><em id="sample" hidden></em></div>
+        <div id="rows"></div>
+        <div id="calls" class="calls"><span></span></div>
+      </div>
+      <div class="tiles">
+        <div class="card tile"><h2>Trains moving</h2><b id="s-moving">–</b><small id="s-moving-sub"></small></div>
+        <div class="card tile good"><h2>On time</h2><b id="s-ontime">–</b><small id="s-ontime-sub"></small></div>
+        <div class="card tile warn"><h2>15 min or more late</h2><b id="s-late">–</b><small id="s-late-sub"></small></div>
+        <div class="card tile bad"><h2>Cancelled today</h2><b id="s-canx">–</b><small id="s-canx-sub"></small></div>
+      </div>
+      <div class="card t-chart">
+        <h2>Trains on the move today <span>passenger (blue) and freight (violet)</span></h2>
+        <svg id="day" viewBox="0 0 1000 120" preserveAspectRatio="none"></svg>
+        <div class="axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+      </div>
+    </div>
+    <div id="ticker" hidden><b></b><span></span></div>
+  </section>
+
+  <section id="view-steam" class="view" hidden>
+    <div class="t-map card">
+      <canvas id="smap"></canvas>
+      <div class="s-key"><i></i> steam or special train <u></u> <span id="s-site"></span></div>
+      <em id="s-sample" class="f-sample" hidden>SAMPLE TRAINS · NOT LIVE</em>
+    </div>
+    <div class="t-side">
+      <div class="card"><h2>Steam finder</h2><div id="s-summary"></div></div>
+      <div class="card grow"><div id="s-list"></div></div>
+    </div>
+  </section>
+
+  <section id="view-follow" class="view" hidden>
+    <div class="t-map card">
+      <div id="f-head"><b id="f-title">–</b><span id="f-where"></span><small id="f-next"></small></div>
+      <canvas id="fmap"></canvas>
+      <div id="f-tag" hidden><b id="f-speed"></b><span id="f-late"></span></div>
+      <div id="f-zoom"><button id="f-in" aria-label="Zoom in">+</button><span id="f-miles"></span><button id="f-out" aria-label="Zoom out">−</button></div>
+      <em id="f-sample" class="f-sample" hidden>SAMPLE TRAIN · NOT LIVE</em>
+    </div>
+    <div class="t-side">
+      <div class="card f-nextstop">
+        <h2 id="f-label">Next stop</h2>
+        <b id="f-stop">–</b>
+        <div id="f-count">–</div>
+        <div class="f-bar"><i id="f-prog"></i></div>
+      </div>
+      <div class="card grow"><div id="f-calls" class="f-calls"></div></div>
+      <div class="card f-after" id="f-after"></div>
+    </div>
+  </section>
+
+  <section id="view-custom" class="view" hidden><iframe id="frame" title="Custom view"></iframe></section>
+</main>
+<div id="sheet" hidden><div class="card sheet-card"><button id="sheet-x" aria-label="Close">✕</button><div id="sheet-body"></div></div></div>
+<footer><span id="message"></span><span id="credit"></span></footer>
+<div id="setup" hidden>
+  <div id="steps"></div>
+  <div id="setup-list" class="pane">
+    <h1>Let's get connected</h1>
+    <p id="setup-lead">Tap your home wifi network.</p>
+    <div id="nets"></div>
+    <div class="setup-actions"><button id="rescan">Look again</button><button id="wifi-skip" hidden>Carry on</button></div>
+  </div>
+  <div id="setup-entry" class="pane" hidden>
+    <h1 id="entry-title">Password</h1>
+    <div class="passrow"><div id="pass" aria-live="polite"></div><button id="entry-ok">Join</button></div>
+    <p id="entry-msg"></p>
+    <div id="keys"></div>
+  </div>
+  <div id="setup-info" class="pane" hidden>
+    <h1 id="info-title"></h1>
+    <div class="info">
+      <div><p id="info-text"></p><ol id="info-steps"></ol><p id="info-state"></p></div>
+      <figure><img id="info-qr" alt=""><figcaption id="info-url"></figcaption></figure>
+    </div>
+    <div class="setup-actions"><button id="info-go" class="main"></button><button id="info-skip">Skip for now</button></div>
+  </div>
+  <div id="setup-done" class="pane" hidden>
+    <h1>All set</h1>
+    <ul id="done-list"></ul>
+    <p id="done-claude"></p>
+    <p>Setup again: hold the clock for three seconds</p>
+    <div class="setup-actions"><button id="done-go" class="main">Start the display</button><button id="done-back">Go through setup again</button><button id="done-turn">Turn the screen ↻</button></div>
+  </div>
+  <div id="setup-busy" class="pane" hidden><h1 id="busy-text">Joining…</h1></div>
+</div>
+<script type="module" src="app.js"></script>
+<script type="module" src="setup.js"></script>
+</body>
+</html>

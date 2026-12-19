@@ -1,0 +1,119 @@
+# Gridboard
+
+A desk display for a Raspberry Pi 4 with the 7-inch Touch Display 2: Britain's live power grid, a station departure
+board, and whatever else its owner asks Claude to add. Everything runs on the Pi. Nothing is hosted elsewhere.
+
+```
+Pi ── server/server.js (port 3002)
+      ├─ /              the screen (public/), shown by Chromium in kiosk mode
+      ├─ /api/grid …    live data, fetched and cached by the Pi
+      ├─ /custom/<n>/   views added later, one HTML page each, sandboxed
+      ├─ /api/wifi      wifi setup, for the Pi's own screen only
+      └─ /mcp/<key>     the tools Claude uses, for the home network
+
+Owner's computer ── Claude Desktop ── extension/ (a few lines) ── http://gridboard.local:3002/mcp/<key>
+```
+
+## What the owner can ask Claude for
+
+- **Settings**: which view shows, a timetable ("trains in the morning, the grid in the evening"), the station and
+  destination, which grid panels show, theme, text size, a message along the bottom, and which way up the screen
+  is (landscape or portrait, either way round; also the "Turn the screen" button on the setup page). Every change can be undone.
+- **Follow a train**: "follow the train between Skipton and Leeds" switches to a close-up map that travels with
+  the next train on that journey: next stop, countdown, lateness, the stops to come. Its position and speed are
+  worked out from the timetable and reported delay, so the screen says "about".
+  "Zoom out to 20 miles" (or the + and − buttons on the screen) changes how much of the country the map shows;
+  every station in view is named.
+- **New views**: Claude writes one self-contained HTML page (`view_guide` tells it how), saves it, and looks at the
+  result with `preview`, a photograph of the screen. A custom view cannot affect the built-in ones, keeps its previous
+  version, and can be deleted.
+
+Changes to the built-in views themselves are made in this repository and sent with `pi/push.sh`.
+
+## Run it on a laptop
+
+    npm install
+    npm run dev          # http://localhost:3002   (add ?wifidemo to see the wifi setup screen)
+    npm test
+
+Without `RAIL_API_KEY` the trains are samples and the screen says so.
+
+## Put it on the Pi
+
+1. Raspberry Pi OS (64-bit, with desktop), set to log in to the desktop automatically, on your own wifi for now.
+2. Copy this repository to the Pi and run `sudo pi/install.sh` (or, from here, `pi/push.sh pi@<address>`).
+   It installs the service, the kiosk, the wifi permission and the name `gridboard.local`, and prints the display key.
+3. Reboot. The display opens on its setup screen: wifi, then the two free rail logins (each can be skipped, and
+   shows sample trains until filled in), then "All set" with the address and key for Claude.
+   - Departure board and follow-a-train: a key from raildata.org.uk ("Live Departure Board").
+   - Map of every train and the national figures: a Network Rail open data account
+     (publicdatafeeds.networkrail.co.uk, "Train Movements").
+   Both are typed in on the screen, checked, and kept in `/var/lib/gridboard/secrets.json` (readable only by the
+   service). Neither live path has been run against the real service yet.
+
+Holding a finger on the clock for three seconds opens setup again later (a different wifi, a new key).
+
+## Before it is wrapped
+
+    sudo /opt/gridboard/pi/reset-for-gift.sh               # forget wifi, settings, custom views and rail logins
+    sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail   # the same, but keep the rail logins you typed in
+
+It prints the display key for the card and switches the Pi off. Next time it is plugged in it opens on setup.
+
+## Touch
+
+Every screen answers a tap with a sheet of detail in the same style (it closes after a minute, or with ✕):
+- Grid: a fuel (now, share, its last 24 hours), a cable country (each cable), any moment on the 24-hour chart
+  (the mix then), and what frequency and carbon intensity mean.
+- Trains: a train on the map (headcode, where it last reported, lateness; ringed on the map), any station (its
+  departures, steam due, "show this station on the board", "watch for steam here"), a row of the board (calling
+  points, "follow this train"), and a button for region or all of Britain.
+- Follow: any station on the map or in the list; the train's tag offers "stop following".
+- Steam: a tap on a train, on the map or in the list, follows it at once (one with no known route shows its details).
+Buttons that change settings work only on the display's own screen; on a TV or laptop showing the page they say so.
+Station codes for all of Britain come from github.com/davwheat/uk-railway-stations, matched to NaPTAN positions.
+
+## Steam finder
+
+The Steam tab maps every charter train with its route, lists them with when each passes the chosen place (Skipton,
+10 miles, to start with), and a gold banner appears on every view when one is near or due within the hour. Tapping
+the banner or a row follows that train with its whole route in gold. Through Claude: "any steam trains today?",
+"alert me within 15 miles of Settle", "1Z52 is Flying Scotsman", "follow the Fellsman".
+
+What it can and cannot know: rail data marks a train as a special (a "Z" headcode: 1Z a charter, 5Z its empty
+coaches, 0Z an engine on its own), never as steam. Each one shows as Steam (tagged by the owner), Likely steam (a
+charter by an operator that mostly runs steam) or Special.
+
+Until the Network Rail login is in, the charters are SAMPLES on real routes. With it (and the SCHEDULE feed ticked on
+the account) `server/schedule.js` fetches the day's schedule file once a day, a little after 03:00, keeps only the
+specials (about ten seconds, some tens of megabytes of download), and joins each to its live train. That gives the
+route ahead, passing times, alerts before a train arrives, and follow. Positions between reports are worked out from
+the timetable and the last reported delay. Specials planned too late for the daily file come from the VSTP feed (tick "VSTP" on the Network Rail account as
+well): the display asks for it on the same connection, and gives up for half a day if the feed objects, so the train
+movements are never lost over it. `/api/steam` reports `latePlans` (subscribed, messages seen). Until a late plan
+has been received, such a train shows where it last reported and the way it has come, and cannot be followed.
+
+## Claude Desktop on the owner's computer
+
+    npx @anthropic-ai/mcpb pack extension dist/gridboard.mcpb
+
+Open `gridboard.mcpb` on their computer (Claude Desktop → Settings → Extensions), and enter the display key.
+The computer must be on the same wifi as the display.
+
+## Railway lines on the maps
+
+    node scripts/build-tracks.mjs     # OpenStreetMap main and branch lines → server/data/tracks.json
+
+Optional: without the file the maps show stations and trains only, and a followed train's route is drawn through
+its stops. The public OpenStreetMap query servers are often busy; the script retries and can be re-run.
+
+## Data
+
+Elexon BMRS (generation by fuel, interconnectors, frequency), NESO Carbon Intensity, Sheffield Solar PV_Live,
+Open-Meteo, National Rail Darwin via the Rail Data Marketplace, Network Rail open data (TRUST train movements),
+NaPTAN station positions (OGL), OpenStreetMap railway lines (ODbL). Attribution is shown on screen.
+
+## Not built yet
+
+The map layers of the stream this is modelled on (power cuts, wind-farm output and curtailment, weather overlays),
+the generative music, a physical button, an ESP32 side gadget.

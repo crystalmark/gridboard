@@ -1,0 +1,22 @@
+{
+  "manifest_version": "0.2",
+  "name": "gridboard",
+  "display_name": "Gridboard display",
+  "version": "0.1.0",
+  "description": "Change what the power grid and trains desk display shows, and add new views to it, by asking Claude.",
+  "author": { "name": "Gridboard" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": { "GRIDBOARD_ADDRESS": "${user_config.address}", "GRIDBOARD_KEY": "${user_config.key}" }
+    }
+  },
+  "user_config": {
+    "address": { "type": "string", "title": "Display address", "description": "The display's name or number on your home network. Leave as it is unless told otherwise.", "default": "gridboard.local", "required": true },
+    "key": { "type": "string", "title": "Display key", "description": "The key on the card that came with the display.", "sensitive": true, "required": true }
+  },
+  "compatibility": { "runtimes": { "node": ">=18.0.0" } }
+}

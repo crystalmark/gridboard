@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# One-off setup on the Pi (Raspberry Pi OS with desktop, Bookworm or later, logged in automatically to the desktop).
+# Run from a copy of this repository on the Pi:   sudo pi/install.sh
+# Safe to run again: it updates the code and keeps the settings, custom views, key and rail key.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "Run with sudo."; exit 1; }
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+RUN_AS=${SUDO_USER:-pi}
+RUN_UID=$(id -u "$RUN_AS")
+HOME_DIR=$(getent passwd "$RUN_AS" | cut -d: -f6)
+
+apt-get update
+apt-get install -y nodejs npm grim wlr-randr curl avahi-daemon
+node -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)' || { echo "Node 18 or later is needed; this Pi OS has $(node -v)."; exit 1; }
+
+mkdir -p /opt/gridboard /var/lib/gridboard /etc/gridboard
+tar -C "$SRC" --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -cf - . | tar -C /opt/gridboard -xf -
+(cd /opt/gridboard && npm ci --omit=dev --no-audit --no-fund)
+chown -R "$RUN_AS": /var/lib/gridboard
+
+if [ ! -f /etc/gridboard/env ]; then
+  # The key Claude needs: three short words' worth of letters, easy to read off a card and type.
+  KEY=$(tr -dc 'a-hjkmnp-z2-9' </dev/urandom | head -c 16 | sed 's/..../&-/g; s/-$//')
+  printf 'GRIDBOARD_KEY=%s\n# Free key from raildata.org.uk (Live Departure Board). Without it the trains are samples.\n#RAIL_API_KEY=\n# Free Network Rail open-data account (Train Movements). Without it the train map is a sample.\n#NR_FEED_USER=\n#NR_FEED_PASS=\n' "$KEY" > /etc/gridboard/env
+fi
+chown root:"$RUN_AS" /etc/gridboard/env; chmod 640 /etc/gridboard/env
+
+sed "s/__USER__/$RUN_AS/; s/__UID__/$RUN_UID/" "$SRC/pi/gridboard.service" > /etc/systemd/system/gridboard.service
+systemctl daemon-reload
+systemctl enable gridboard
+systemctl restart gridboard
+
+# Let the display's own server join wifi networks (the setup screen), and nothing else on the system.
+cat > /etc/polkit-1/rules.d/50-gridboard-wifi.rules <<RULES
+polkit.addRule(function (action, subject) {
+  if (subject.user == "$RUN_AS" && action.id.indexOf("org.freedesktop.NetworkManager.") == 0) return polkit.Result.YES;
+});
+RULES
+raspi-config nonint do_wifi_country GB || true
+rfkill unblock wifi || true
+
+# The screen: never blank, the name gridboard.local on the network, and the kiosk at login.
+raspi-config nonint do_blanking 1 || true
+[ "$(hostname)" = gridboard ] || raspi-config nonint do_hostname gridboard || true
+install -m 755 "$SRC/pi/kiosk.sh" /opt/gridboard/pi/kiosk.sh
+sudo -u "$RUN_AS" mkdir -p "$HOME_DIR/.config/labwc"
+AUTOSTART="$HOME_DIR/.config/labwc/autostart"
+grep -qs gridboard "$AUTOSTART" || echo '/opt/gridboard/pi/kiosk.sh &' | sudo -u "$RUN_AS" tee -a "$AUTOSTART" >/dev/null
+
+echo
+echo "Installed. Reboot to start the display:  sudo reboot"
+echo "For the card that goes with the display:"
+echo "  Display address: gridboard.local"
+echo "  Display key:     $(grep '^GRIDBOARD_KEY=' /etc/gridboard/env | cut -d= -f2)"

@@ -1,0 +1,82 @@
+// The config store: one JSON file holding the current settings, the last 20 versions (for undo) and nothing else.
+// Custom views live beside it as var/custom/<name>/index.html with their own previous version kept for undo.
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync, rmSync, copyFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { DEFAULT_CONFIG, mergeConfig, isCustomName } from '../public/shared.js';
+
+export function openStore(dir) {
+  mkdirSync(path.join(dir, 'custom'), { recursive: true });
+  const file = path.join(dir, 'config.json');
+  let state = { version: 1, updatedAt: new Date().toISOString(), config: structuredClone(DEFAULT_CONFIG), history: [] };
+  if (existsSync(file)) {
+    try {
+      const s = JSON.parse(readFileSync(file, 'utf8'));
+      // Settings added since the file was written take their defaults.
+      state = { ...state, ...s, config: { ...structuredClone(DEFAULT_CONFIG), ...s.config, panels: { ...DEFAULT_CONFIG.panels, ...s.config?.panels }, steam: { ...structuredClone(DEFAULT_CONFIG.steam), ...s.config?.steam } } };
+    } catch (e) { console.error('config.json unreadable, starting from defaults:', e.message); }
+  }
+  const save = () => { const tmp = file + '.tmp'; writeFileSync(tmp, JSON.stringify(state, null, 2)); renameSync(tmp, file); };
+  const customDir = (name) => path.join(dir, 'custom', name);
+  const listCustom = () => readdirSync(path.join(dir, 'custom'), { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(path.join(customDir(d.name), 'index.html'))).map((d) => d.name).sort();
+  const commit = (config, what) => {
+    state.history = [{ version: state.version, updatedAt: state.updatedAt, config: state.config, what: state.what }, ...state.history].slice(0, 20);
+    state = { ...state, version: state.version + 1, updatedAt: new Date().toISOString(), config, what };
+    save();
+    return state;
+  };
+  return {
+    get: () => state,
+    listCustom,
+    update(patch, what = 'change') {
+      const r = mergeConfig(state.config, patch, listCustom());
+      if (r.error) return r;
+      return { state: commit(r.config, what) };
+    },
+    undo() {
+      const [prev, ...rest] = state.history;
+      if (!prev) return { error: 'There is nothing to undo.' };
+      // A view that has since been deleted cannot come back as the one on show.
+      const r = mergeConfig(DEFAULT_CONFIG, prev.config, listCustom());
+      const undone = state.what;
+      state = { ...state, version: state.version + 1, updatedAt: new Date().toISOString(), config: r.error ? { ...prev.config, view: 'auto', rotateViews: ['grid', 'trains'], schedule: [] } : r.config, what: `undo of: ${undone}`, history: rest };
+      save();
+      return { state, undone };
+    },
+    reset() { return { state: commit(structuredClone(DEFAULT_CONFIG), 'reset to defaults') }; },
+    // Custom views -------------------------------------------------------------------------------------------------
+    customPath: (name) => (isCustomName(name) ? path.join(customDir(name), 'index.html') : null),
+    readCustom(name) { const p = this.customPath(name); return p && existsSync(p) ? readFileSync(p, 'utf8') : null; },
+    customInfo: () => listCustom().map((name) => { const p = path.join(customDir(name), 'index.html'); const s = statSync(p); return { name, bytes: s.size, savedAt: s.mtime.toISOString(), hasPrevious: existsSync(p + '.prev') }; }),
+    saveCustom(name, html) {
+      if (!isCustomName(name)) return { error: 'A view name is lower-case letters, digits and hyphens (e.g. "tides"), and cannot be grid, trains or auto.' };
+      if (typeof html !== 'string' || !html.trim()) return { error: 'The view needs some HTML.' };
+      if (Buffer.byteLength(html) > 400_000) return { error: 'The view is limited to 400 KB.' };
+      if (!existsSync(customDir(name)) && listCustom().length >= 20) return { error: 'There are already 20 custom views; delete one first.' };
+      mkdirSync(customDir(name), { recursive: true });
+      const p = path.join(customDir(name), 'index.html');
+      if (existsSync(p)) copyFileSync(p, p + '.prev');
+      writeFileSync(p + '.tmp', html); renameSync(p + '.tmp', p);
+      state = { ...state, version: state.version + 1, updatedAt: new Date().toISOString() }; save(); // so the display reloads it
+      return { ok: true };
+    },
+    restoreCustom(name) {
+      const p = this.customPath(name);
+      if (!p || !existsSync(p + '.prev')) return { error: `There is no earlier version of "${name}" to go back to.` };
+      const cur = readFileSync(p, 'utf8'); renameSync(p + '.prev', p); writeFileSync(p + '.prev', cur);
+      state = { ...state, version: state.version + 1, updatedAt: new Date().toISOString() }; save();
+      return { ok: true };
+    },
+    deleteCustom(name) {
+      if (!isCustomName(name) || !existsSync(customDir(name))) return { error: `There is no custom view called "${name}".` };
+      rmSync(customDir(name), { recursive: true, force: true });
+      // Take the deleted view out of anything that points at it, so the screen never shows a hole.
+      const c = structuredClone(state.config);
+      if (c.view === name) c.view = 'auto';
+      c.rotateViews = c.rotateViews.filter((v) => v !== name); if (c.rotateViews.length < 2) c.rotateViews = ['grid', 'trains'];
+      c.schedule = c.schedule.filter((r) => r.view !== name);
+      commit(c, `deleted view ${name}`);
+      return { ok: true };
+    },
+  };
+}

@@ -1,0 +1,195 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DEFAULT_CONFIG, mergeConfig, resolveView } from '../public/shared.js';
+import { buildMix } from '../server/sources.js';
+import { normaliseBoard, sampleBoard } from '../server/trains.js';
+import { findStation } from '../server/stations.js';
+import { openStore } from '../server/store.js';
+import { parseNetworks, splitTerse } from '../server/wifi.js';
+
+const at = (iso) => new Date(iso);
+
+test('schedule: a rule wins inside its window, on its days, across midnight, in UK time', () => {
+  const c = { ...DEFAULT_CONFIG, view: 'grid', schedule: [
+    { from: '06:30', to: '09:30', view: 'trains', days: ['mon', 'tue', 'wed', 'thu', 'fri'] },
+    { from: '22:00', to: '06:00', view: 'trains' },
+  ] };
+  assert.equal(resolveView(c, at('2026-12-21T07:00:00Z')), 'trains'); // Monday morning
+  assert.equal(resolveView(c, at('2026-12-19T07:00:00Z')), 'grid');   // Saturday
+  assert.equal(resolveView(c, at('2026-12-21T09:30:00Z')), 'grid');   // the end is exclusive
+  assert.equal(resolveView(c, at('2026-12-21T23:10:00Z')), 'trains');
+  assert.equal(resolveView(c, at('2026-12-22T05:59:00Z')), 'trains');
+  assert.equal(resolveView(c, at('2026-07-06T05:45:00Z')), 'trains'); // 06:45 BST
+});
+test('auto takes turns', () => {
+  const c = { ...DEFAULT_CONFIG, view: 'auto', rotateSeconds: 60 };
+  const a = resolveView(c, at('2026-12-19T12:00:10Z')), b = resolveView(c, at('2026-12-19T12:01:10Z'));
+  assert.notEqual(a, b); assert.deepEqual([a, b].sort(), ['grid', 'trains']);
+});
+test('settings are checked and say what is wrong', () => {
+  assert.match(mergeConfig(DEFAULT_CONFIG, { view: 'tides' }).error, /Unknown view/);
+  assert.equal(mergeConfig(DEFAULT_CONFIG, { view: 'tides' }, ['tides']).config.view, 'tides');
+  assert.match(mergeConfig(DEFAULT_CONFIG, { schedule: [{ from: '6am', to: '09:00', view: 'grid' }] }).error, /HH:MM/);
+  assert.match(mergeConfig(DEFAULT_CONFIG, { panels: { maps: true } }).error, /Unknown panel/);
+  assert.match(mergeConfig(DEFAULT_CONFIG, { colour: 'red' }).error, /Unknown setting/);
+  const r = mergeConfig(DEFAULT_CONFIG, { panels: { history: false } });
+  assert.equal(r.config.panels.history, false); assert.equal(r.config.panels.mix, true);
+  assert.equal(DEFAULT_CONFIG.panels.history, true, 'defaults are not mutated');
+});
+test('mix: gas is CCGT+OCGT, imports are net of exports, exports never show as negative supply', () => {
+  const rows = Object.entries({ WIND: 8000, CCGT: 9000, OCGT: 5, NUCLEAR: 4000, INTFR: 1500, INTIRL: -450, INTEW: -150, INTNSL: 1000 }).map(([fuelType, generation]) => ({ fuelType, generation }));
+  const m = buildMix(rows, 3000);
+  const mw = Object.fromEntries(m.mix.map((x) => [x.key, x.mw]));
+  assert.equal(mw.gas, 9005); assert.equal(mw.solar, 3000); assert.equal(mw.imports, 1900);
+  assert.equal(m.totalMw, 8000 + 9005 + 4000 + 3000 + 1900);
+  assert.equal(m.interconnectors.find((c) => c.country === 'Ireland').mw, -600);
+  const exporting = buildMix([{ fuelType: 'WIND', generation: 20000 }, { fuelType: 'INTFR', generation: -2000 }]);
+  assert.equal(exporting.mix.find((x) => x.key === 'imports').mw, 0); assert.equal(exporting.exportsMw, 2000);
+});
+test('departure board from Darwin-shaped JSON', () => {
+  const b = normaliseBoard({ crs: 'SKI', locationName: 'Skipton', nrccMessages: [{ Value: '<p>Engineering work this weekend.</p>' }], trainServices: [
+    { std: '14:15', etd: 'On time', platform: '2', operator: 'Northern', destination: [{ locationName: 'Leeds', crs: 'LDS' }], subsequentCallingPoints: [{ callingPoint: [{ locationName: 'Keighley', crs: 'KEI', st: '14:28', et: 'On time' }] }] },
+    { std: '14:24', etd: '14:31', destination: [{ locationName: 'Carlisle' }] },
+    { std: '14:45', etd: 'Cancelled', isCancelled: true, cancelReason: 'A fault with the signalling system', destination: [{ locationName: 'Leeds' }] },
+  ] });
+  assert.deepEqual(b.services.map((s) => s.status), ['ontime', 'late', 'cancelled']);
+  assert.deepEqual(b.services[0].calls, [{ name: 'Keighley', crs: 'KEI', time: '14:28' }]);
+  assert.equal(b.messages[0], 'Engineering work this weekend.'); assert.equal(b.sample, false);
+  assert.equal(sampleBoard({ crs: 'SKI', name: 'Skipton' }, 6).sample, true);
+  assert.ok(sampleBoard({ crs: 'SKI', name: 'Skipton' }, 4, new Date(), { crs: 'LDS', name: 'Leeds' }).services.every((s) => s.destination === 'Leeds'));
+});
+test('stations by name, code and ambiguity', () => {
+  assert.equal(findStation('leeds').station.crs, 'LDS'); assert.equal(findStation('ski').station.name, 'Skipton');
+  assert.equal(findStation('brad').matches.length, 2); assert.equal(findStation('XYZ').unverified, true);
+  assert.equal(findStation('Nowhere Parkway').matches.length, 0);
+});
+test('store: changes, undo, custom views and what happens when a view in use is deleted', () => {
+  const s = openStore(mkdtempSync(path.join(tmpdir(), 'gridboard-')));
+  assert.match(s.update({ view: 'tides' }).error, /Unknown view/);
+  assert.match(s.saveCustom('Grid', '<p>x</p>').error, /lower-case/); assert.match(s.saveCustom('grid', '<p>x</p>').error, /cannot be/);
+  assert.ok(s.saveCustom('tides', '<p>one</p>').ok); assert.ok(s.saveCustom('tides', '<p>two</p>').ok);
+  assert.ok(s.restoreCustom('tides').ok); assert.equal(s.readCustom('tides'), '<p>one</p>');
+  assert.ok(s.update({ view: 'tides', schedule: [{ from: '08:00', to: '09:00', view: 'tides' }] }).state);
+  const v = s.get().version;
+  assert.ok(s.deleteCustom('tides').ok);
+  assert.equal(s.get().config.view, 'auto'); assert.deepEqual(s.get().config.schedule, []); assert.ok(s.get().version > v);
+  s.update({ theme: 'amber' }, 'theme'); assert.equal(s.undo().undone, 'theme'); assert.equal(s.get().config.theme, 'dark');
+  assert.equal(s.customPath('../etc'), null);
+});
+test('wifi list: escaped colons, duplicates, hidden networks', () => {
+  assert.deepEqual(splitTerse('no:My\\:Net:70:WPA2'), ['no', 'My:Net', '70', 'WPA2']);
+  const n = parseNetworks('no:Home:40:WPA2\nyes:Home:55:WPA2\nno::80:WPA2\nno:Cafe:90:\nno:Home:99:WPA2\n');
+  assert.deepEqual(n.map((x) => [x.ssid, x.active, x.secure]), [['Home', true, true], ['Cafe', false, false]]);
+});
+
+import { trainAt } from '../public/shared.js';
+import { journey, clockToMs } from '../server/follow.js';
+import { applyTrust, summarise } from '../server/national.js';
+
+test('follow: a board service becomes a journey with a place and time for every stop', () => {
+  const now = Date.parse('2026-12-19T14:00:00Z');
+  const svc = { due: '14:15', expected: '14:19', status: 'late', destination: 'Leeds', operator: 'Northern', calls: [{ name: 'Keighley', time: '14:28' }, { name: 'Nowhere Halt', time: '' }, { name: 'Shipley', time: '14:40' }, { name: 'Leeds', crs: 'LDS', time: '14:55' }, { name: 'York', time: '15:30' }] };
+  const j = journey(svc, { crs: 'SKI', name: 'Skipton' }, { crs: 'LDS', name: 'Leeds' }, now);
+  assert.equal(j.lateMin, 4); assert.deepEqual(j.calls.map((c) => c.name), ['Skipton', 'Keighley', 'Nowhere Halt', 'Shipley', 'Leeds']);
+  assert.ok(j.calls.every((c) => Number.isFinite(c.lat) && Number.isFinite(c.t)));
+  assert.equal(j.calls[2].t, (j.calls[1].t + j.calls[3].t) / 2, 'an unknown stop sits between its neighbours');
+  assert.equal(journey({ ...svc, status: 'cancelled' }, { crs: 'SKI', name: 'Skipton' }, { crs: 'LDS', name: 'Leeds' }, now), null);
+  assert.equal(journey(svc, { crs: 'SKI', name: 'Skipton' }, { crs: 'CAR', name: 'Carlisle' }, now), null, 'does not call there');
+  assert.equal(clockToMs('00:10', Date.parse('2026-12-19T23:50:00Z')) - Date.parse('2026-12-19T23:50:00Z'), 20 * 60e3, 'past midnight is tomorrow');
+});
+test('follow: where the train is', () => {
+  const t0 = 1e12, calls = [{ name: 'A', lat: 54, lon: -2, t: t0 }, { name: 'B', lat: 54, lon: -1.8, t: t0 + 600e3 }, { name: 'C', lat: 54, lon: -1.6, t: t0 + 1200e3 }];
+  assert.equal(trainAt(calls, t0 - 5000).state, 'waiting');
+  const mid = trainAt(calls, t0 + 300e3);
+  assert.equal(mid.state, 'moving'); assert.equal(mid.next, 1); assert.ok(Math.abs(mid.lon - -1.9) < 1e-9); assert.ok(mid.speedMph > 40 && mid.speedMph < 125); assert.ok(Math.abs(mid.bearing - 90) < 1);
+  assert.equal(trainAt(calls, t0 + 610e3).state, 'at station'); assert.equal(trainAt(calls, t0 + 610e3).next, 2);
+  assert.equal(trainAt(calls, t0 + 1300e3).state, 'arrived');
+});
+test('national picture: TRUST messages and the summary', () => {
+  const st = { trains: new Map(), stanox: new Map([['1', ['LEEDS', 'Leeds', 53.7956, -1.548]]]), cancelled: new Set(), seen: new Set() };
+  const mv = (id, extra = {}) => applyTrust(st, { header: { msg_type: '0003' }, body: { train_id: id, loc_stanox: '1', variation_status: 'LATE', timetable_variation: '20', train_terminated: 'false', ...extra } });
+  for (const id of ['171A01M1', '171A02M1', '171A03M1', '172B04M1', '176C05M1']) mv(id);
+  mv('179Z99M1', { loc_stanox: '999' });                       // never seen at a station: not on the map
+  mv('171A01M1', { train_terminated: 'true' });                // finished
+  applyTrust(st, { header: { msg_type: '0002' }, body: { train_id: '171A02M1' } });
+  assert.equal(st.trains.size, 3); assert.equal(st.cancelled.size, 1); assert.equal(st.trains.get('176C05M1').freight, true);
+  const trains = [...Array(5)].map(() => ({ lat: 53.8, lon: -1.55, late: 20, freight: false }));
+  const s = summarise([...trains, { lat: 51.5, lon: -0.1, late: 0, freight: false }, { lat: 51.5, lon: -0.1, late: 0, freight: true }], { cancelledToday: 3, seenToday: 100, series: [], sample: false });
+  assert.equal(s.stats.moving, 7); assert.equal(s.stats.passenger, 6); assert.equal(s.stats.late15, 5); assert.equal(s.stats.onTimePct, 17); assert.equal(s.stats.cancelledPct, 3);
+  assert.equal(s.disruption.where, 'Leeds'); assert.deepEqual(s.trains.at(-1), [51.5, -0.1, 3]);
+});
+
+import { openSecrets, secret, saveSecrets, clearSecrets } from '../server/secrets.js';
+import { statSync } from 'node:fs';
+test('rail logins: kept in a private file, only the known names, cleared on reset', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'gridboard-'));
+  openSecrets(dir); assert.equal(secret('RAIL_API_KEY'), process.env.RAIL_API_KEY || '');
+  saveSecrets({ RAIL_API_KEY: ' abc123 ' }); assert.equal(secret('RAIL_API_KEY'), 'abc123');
+  assert.equal(statSync(path.join(dir, 'secrets.json')).mode & 0o777, 0o600);
+  assert.throws(() => saveSecrets({ GRIDBOARD_KEY: 'x' }));
+  openSecrets(dir); assert.equal(secret('RAIL_API_KEY'), 'abc123', 'survives a restart');
+  clearSecrets(); assert.equal(secret('RAIL_API_KEY'), process.env.RAIL_API_KEY || '');
+});
+
+import { sampleCharters, approach, steamSnapshot } from '../server/charters.js';
+test('steam finder: sample charters, how near a route comes, the alert, tags', () => {
+  const now = Date.UTC(2026, 11, 19, 14, 0), cfg = structuredClone(DEFAULT_CONFIG);
+  const all = sampleCharters(now); assert.ok(all.length >= 4);
+  const dalesman = all.find((c) => c.headcode === '1Z52'); assert.ok(dalesman, 'a Dalesman is around');
+  const ap = approach(dalesman.route, cfg.steam.site); assert.ok(ap.miles < 1, 'it goes through Skipton');
+  // Ten minutes before it reaches Skipton there is an alert; tagged as a diesel there is none.
+  const at = ap.at - 10 * 60e3, snap = steamSnapshot(cfg, at);
+  assert.ok(snap.sample && snap.alert && /Skipton/.test(snap.alert.text), JSON.stringify(snap.alert));
+  assert.match(snap.alert.text, /likely/);
+  const r = mergeConfig(cfg, { steam: { tags: { '1Z52': { steam: true, locomotive: '45699 Galatea' } } } }); assert.ok(!r.error, r.error);
+  assert.match(steamSnapshot(r.config, at).alert.text, /Steam train 45699 Galatea/);
+  const d = mergeConfig(cfg, { steam: { tags: { '1Z52': { steam: false } }, alerts: true } }).config;
+  assert.ok(!/1Z52/.test(steamSnapshot(d, at).alert?.text || ''));
+  assert.ok(mergeConfig(cfg, { steam: { miles: 500 } }).error);
+  assert.ok(!mergeConfig(cfg, { follow: { charter: dalesman.id }, view: 'follow' }).error);
+});
+
+import { findStation as anyStation } from '../server/stations.js';
+import { sampleBoard as anyBoard } from '../server/trains.js';
+import { stationNamed } from '../server/national.js';
+test('touch: any station in Britain can be opened, with a board of its own', () => {
+  assert.equal(anyStation('Settle').station.crs, 'SET');
+  assert.equal(anyStation('Ribblehead').station.name, 'Ribblehead');
+  assert.equal(stationNamed('Skipton').crs, 'SKI');
+  const b = anyBoard({ crs: 'SET', name: 'Settle' }, 4, new Date());
+  assert.equal(b.services.length, 4); assert.ok(b.sample && b.services.every((s) => s.destination && s.destination !== 'Settle'));
+});
+
+import { parseSchedule } from '../server/schedule.js';
+import { liveCharters } from '../server/charters.js';
+test('schedule feed: a special becomes a route, and joins its live train', () => {
+  const loc = (type, tiploc, extra) => ({ location_type: type, tiploc_code: tiploc, ...extra });
+  const line = { JsonScheduleV1: { CIF_train_uid: 'U12345', CIF_stp_indicator: 'N', schedule_start_date: '2026-12-19', schedule_end_date: '2026-12-19', schedule_days_runs: '0000010', atoc_code: 'WR', transaction_type: 'Create',
+    schedule_segment: { signalling_id: '1Z52', schedule_location: [loc('LO', 'SKPT', { departure: '2330' }), loc('LI', 'NOWHERE', { pass: '2340' }), loc('LI', 'KEIGHLY', { pass: '2345H' }), loc('LT', 'LEEDS', { arrival: '0015' })] } } };
+  const r = parseSchedule(line);
+  assert.equal(r.headcode, '1Z52'); assert.deepEqual(r.route.map((p) => p.name), ['Skipton', 'Keighley', 'Leeds']);
+  assert.deepEqual(r.route.map((p) => p.stop), [true, false, true]);
+  assert.equal(r.route[2].m, 24 * 60 + 15, 'past midnight keeps counting');
+  assert.equal(parseSchedule({ JsonScheduleV1: { ...line.JsonScheduleV1, schedule_segment: { ...line.JsonScheduleV1.schedule_segment, signalling_id: '2H45' } } }), null);
+  const t0 = Date.UTC(2026, 11, 19, 14, 0), planned = [{ uid: 'U12345', headcode: '1Z52', operator: 'West Coast Railways', route: [{ name: 'Skipton', lat: 53.96, lon: -2.03, stop: true, t: t0 }, { name: 'Leeds', lat: 53.8, lon: -1.55, stop: true, t: t0 + 40 * 60e3 }] }];
+  const live = [{ id: '321Z52MK19', uid: 'U12345', headcode: '1Z52', place: 'Skipton', lat: 53.96, lon: -2.03, late: 6, seenAt: t0, trail: [] }, { id: '881Z99MK19', uid: null, headcode: '1Z99', place: 'York', lat: 53.96, lon: -1.09, late: 0, seenAt: t0, trail: [] }];
+  const out = liveCharters(t0 + 10 * 60e3, live, planned);
+  assert.equal(out.length, 2); assert.ok(out[0].seen && out[0].route[1].t === t0 + 46 * 60e3, 'late running pushes the times back');
+  assert.equal(out[1].route, null, 'one the schedule does not know still shows');
+});
+
+import { parseVstp, addVstp, specialsToday, _state as sched } from '../server/schedule.js';
+test('VSTP feed: a late-planned special is added, and a deletion removes it', () => {
+  const now = Date.UTC(2026, 11, 19, 14, 0), at = (tiploc, extra) => ({ scheduled_arrival_time: ' ', scheduled_departure_time: ' ', scheduled_pass_time: ' ', ...extra, location: { tiploc: { tiploc_id: tiploc } } });
+  const msg = (type) => ({ VSTPCIFMsgV1: { schedule: { transaction_type: type, CIF_train_uid: ' 50319', CIF_stp_indicator: 'N', schedule_start_date: '2026-12-19', schedule_end_date: '2026-12-19', schedule_days_runs: '0000010',
+    schedule_segment: [{ signalling_id: '1Z47', atoc_code: 'WR', schedule_location: [at('LEEDS', { scheduled_departure_time: '150000' }), at('KEIGHLY', { scheduled_pass_time: '152030' }), at('SKPT', { scheduled_arrival_time: '153500' })] }] } } });
+  const r = parseVstp(msg('Create'));
+  assert.equal(r.uid, '50319'); assert.deepEqual(r.route.map((p) => [p.name, p.m, p.stop]), [['Leeds', 900, true], ['Keighley', 920.5, false], ['Skipton', 935, true]]);
+  sched.list = []; sched.vstp = []; sched.gone = []; sched.dir = null;
+  assert.ok(addVstp(msg('Create'), now)); assert.equal(specialsToday(now).find((x) => x.uid === '50319').headcode, '1Z47');
+  assert.ok(addVstp(msg('Delete'), now)); assert.equal(specialsToday(now).length, 0);
+  assert.equal(addVstp({ junk: 1 }, now), false);
+});

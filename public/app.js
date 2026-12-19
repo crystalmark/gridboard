@@ -1,0 +1,544 @@
+// The display. Polls the Pi for settings every 10 s and redraws when they change; draws the grid and trains views
+// from /api/*; keeps the last good data on screen when the network drops.
+import { VIEWS, resolveView, trainAt } from './shared.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const getJson = async (u) => { const r = await fetch(u, { cache: 'no-store', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(r.status); return r.json(); };
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const FUEL_ORDER = ['nuclear', 'biomass', 'hydro', 'gas', 'imports', 'storage', 'other', 'wind', 'solar']; // steady at the bottom, weather on top
+
+let config = null, version = 0, build = null, customViews = [];
+let shown = null;                 // the view on screen
+let override = null;              // { view, until }: a tap on a tab holds that view for ten minutes
+const failing = new Set();
+
+function setStatus() { const el = $('status'); el.hidden = !failing.size; el.textContent = failing.has('config') ? 'Reconnecting…' : failing.size ? 'Waiting for fresh data…' : ''; }
+const track = (name, p) => p.then((v) => { failing.delete(name); setStatus(); return v; }, (e) => { failing.add(name); setStatus(); throw e; });
+
+// Settings ----------------------------------------------------------------------------------------------------------
+async function pollConfig() {
+  try {
+    const j = await track('config', getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}`));
+    if (build && j.build !== build) return location.reload(); // the display's software was updated
+    build = j.build;
+    if (j.version !== version) { config = j.config; customViews = j.customViews; const first = !version; version = j.version; applyConfig(); if (!first) override = null; }
+  } catch { /* keep going on what we have */ }
+}
+function applyConfig() {
+  const root = document.documentElement;
+  root.dataset.theme = config.theme; root.dataset.size = config.textSize;
+  root.style.setProperty('--accent', config.accent || ''); if (!config.accent) root.style.removeProperty('--accent');
+  $('message').textContent = config.message;
+  for (const el of document.querySelectorAll('[data-panel]')) el.hidden = config.panels[el.dataset.panel] === false;
+  const g = $('view-grid'), mid = g.querySelector('.col-mid');
+  mid.hidden = !['frequency', 'carbon', 'interconnectors'].some((p) => config.panels[p] !== false);
+  g.style.gridTemplateColumns = config.panels.mix === false ? '1fr' : mid.hidden && config.panels.history === false ? '1fr' : '';
+  g.style.gridTemplateRows = config.panels.history === false || mid.hidden ? '1fr' : '';
+  g.querySelector('.col-mix').style.gridRow = mid.hidden && config.panels.history !== false ? '1' : '';
+  const names = [...VIEWS.filter((v) => v !== 'follow' || config.follow), ...customViews];
+  $('tabs').innerHTML = names.map((v) => `<button data-view="${esc(v)}">${esc(v.replace(/-/g, ' '))}</button>`).join('');
+  $('frame').dataset.name = ''; // a saved view may have changed: load it afresh
+  zoomMiles = null;
+  tick(); refreshAll();
+}
+$('tabs').addEventListener('click', (e) => {
+  const v = e.target.closest('button')?.dataset.view; if (!v) return;
+  override = { view: v, until: Date.now() + 10 * 60e3 }; tick();
+});
+
+// Which view, and the clock ------------------------------------------------------------------------------------------
+const clockFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
+function tick() {
+  $('clock').textContent = clockFmt.format(new Date());
+  if (!config) return;
+  if (override && Date.now() > override.until) override = null;
+  let view = override?.view || resolveView(config);
+  if ((!VIEWS.includes(view) && !customViews.includes(view)) || (view === 'follow' && !config.follow)) view = 'grid';
+  if (view !== shown) {
+    shown = view; if (!$('sheet').hidden) closeSheet();
+    const custom = !VIEWS.includes(view);
+    $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-custom').hidden = !custom;
+    $('credit').textContent = view === 'grid' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO Carbon Intensity (CC BY 4.0) · Sheffield Solar PV_Live · Open-Meteo'
+      : view === 'trains' || view === 'follow' || view === 'steam' ? 'Powered by National Rail Enquiries · Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
+    if (view === 'trains') { loadTrains(); loadRail(); }
+    if (view === 'follow') loadFollow();
+    if (view === 'steam') loadSteam();
+    if (view === 'grid') loadFreq();
+  }
+  const f = $('frame');
+  if (!VIEWS.includes(view) && f.dataset.name !== view) { f.dataset.name = view; f.src = `custom/${view}/?theme=${config.theme}&accent=${encodeURIComponent(config.accent || css('--accent'))}&v=${version}`; }
+  if (VIEWS.includes(view) && f.dataset.name) { f.dataset.name = ''; f.removeAttribute('src'); }
+  for (const b of $('tabs').children) b.setAttribute('aria-current', b.dataset.view === view);
+}
+
+// Custom views read the Pi's data through this page (see BRIDGE in server/server.js).
+addEventListener('message', async (e) => {
+  const m = e.data;
+  if (e.source !== $('frame').contentWindow || !m || typeof m.gridboardFetch !== 'string' || !m.gridboardFetch.startsWith('/api/')) return;
+  try { const r = await fetch(m.gridboardFetch.slice(1), { cache: 'no-store' }); e.source.postMessage({ gridboardReply: true, id: m.id, status: r.status, body: await r.text() }, '*'); }
+  catch (err) { e.source.postMessage({ gridboardReply: true, id: m.id, error: String(err.message || err) }, '*'); }
+});
+
+// Grid ---------------------------------------------------------------------------------------------------------------
+const gw = (mw) => (mw / 1000).toFixed(mw >= 9950 ? 0 : 1);
+const WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Part cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Fog', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 95: 'Thunder' };
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+let gridData = null, boardData = null;
+async function loadGrid() {
+  if (!config) return;
+  let g; try { g = await track('grid', getJson('api/grid')); } catch { return; }
+  gridData = g;
+  if (g.stale.includes('fuel')) failing.add('grid-stale'); else failing.delete('grid-stale'); setStatus();
+  $('total').textContent = g.totalMw ? (g.totalMw / 1000).toFixed(1) : '–';
+  $('exports').innerHTML = g.exportsMw ? `and exporting<br>${gw(g.exportsMw)} GW` : '';
+  const top = Math.max(...g.mix.map((m) => m.mw), 1);
+  $('mix').innerHTML = g.mix.map((m) => `<div class="fuel${m.mw ? '' : ' zero'}" data-fuel="${esc(m.key)}"><span>${esc(m.label)}</span><div class="bar"><i style="width:${(m.mw / top) * 100}%;background:var(--${m.key}, var(--text))"></i></div><b>${gw(m.mw)}</b><small>${m.pct.toFixed(0)}%</small></div>`).join('');
+  const chip = (id, idx) => { $(id).textContent = idx || ''; $(id).className = 'chip ' + String(idx || '').replace(/\s/g, ''); };
+  const n = g.carbon.national, r = g.carbon.region;
+  $('ci-nat').textContent = n ? n.actual ?? n.forecast : '–'; chip('ci-nat-idx', n?.index);
+  $('ci-reg').textContent = r ? r.forecast : '–'; chip('ci-reg-idx', r?.index); $('ci-reg-name').textContent = r?.name || 'Local';
+  $('links').innerHTML = g.interconnectors.map((c) => {
+    const mw = Math.round(c.mw), dir = mw > 20 ? 'in' : mw < -20 ? 'out' : 'idle';
+    return `<div class="link ${dir}" data-link="${esc(c.country)}"><span>${esc(c.country)}</span><b>${gw(Math.abs(mw))} GW</b><small>${dir === 'in' ? '← sending us power' : dir === 'out' ? '→ taking our power' : 'nothing flowing'}</small></div>`;
+  }).join('');
+  const w = g.weather;
+  $('weather').textContent = w && config.panels.weather !== false ? `${w.place}: ${Math.round(w.tempC)}°C · ${WMO[w.code] || ''} · wind ${Math.round(w.windMph)} mph ${COMPASS[Math.round(w.windDeg / 45) % 8]}` : '';
+  drawHistory(g.history);
+}
+function drawHistory(h) {
+  const svg = $('history'); if (h.length < 2) { svg.innerHTML = ''; return; }
+  const W = 1000, H = 300, max = Math.max(...h.map((p) => FUEL_ORDER.reduce((s, k) => s + (p[k] || 0), 0))) * 1.03;
+  const x = (i) => (i / (h.length - 1)) * W, y = (v) => H - (v / max) * H;
+  const base = h.map(() => 0); let out = '';
+  for (const k of FUEL_ORDER) {
+    const topLine = h.map((p, i) => base[i] + (p[k] || 0));
+    out += `<path fill="${css('--' + k) || css('--text')}" stroke="${css('--card')}" stroke-width="1" vector-effect="non-scaling-stroke" d="M${topLine.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('L')}L${base.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).reverse().join('L')}Z"/>`;
+    topLine.forEach((v, i) => { base[i] = v; });
+  }
+  svg.innerHTML = out;
+  const t = (p) => clockFmt.format(new Date(p.t));
+  $('history-x').innerHTML = [0, .25, .5, .75, 1].map((f) => `<span>${f === 1 ? 'now' : t(h[Math.round(f * (h.length - 1))])}</span>`).join('');
+}
+async function loadFreq() {
+  if (!config || shown !== 'grid' || config.panels.frequency === false) return;
+  let f; try { f = await track('freq', getJson('api/freq')); } catch { return; }
+  if (!f.latest) return;
+  const hz = f.latest.hz, off = Math.abs(hz - 50);
+  const colour = off < 0.1 ? css('--good') : off < 0.2 ? css('--warn') : css('--bad');
+  $('hz').textContent = hz.toFixed(3);
+  const note = $('hz-note'); note.style.color = colour;
+  note.textContent = off < 0.02 ? 'in balance' : hz > 50 ? 'a little too much power' : 'a little too little power';
+  const lo = 49.8, hi = 50.2, px = (v) => ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * 400;
+  $('hz-scale').innerHTML = `<rect x="0" y="16" width="400" height="10" rx="5" fill="${css('--line')}"/><rect x="${px(49.9)}" y="16" width="${px(50.1) - px(49.9)}" height="10" fill="${css('--good')}" opacity=".35"/>
+    <line x1="200" x2="200" y1="10" y2="32" stroke="${css('--dim')}" stroke-width="2"/><circle cx="${px(hz)}" cy="21" r="10" fill="${colour}" stroke="${css('--card')}" stroke-width="3"/>
+    ${[49.8, 49.9, 50, 50.1, 50.2].map((v) => `<text x="${px(v)}" y="45" font-size="11" fill="${css('--dim')}" text-anchor="${v === lo ? 'start' : v === hi ? 'end' : 'middle'}">${v.toFixed(1)}</text>`).join('')}`;
+  const pts = f.points, min = Math.min(49.9, ...pts.map((p) => p.hz)), max = Math.max(50.1, ...pts.map((p) => p.hz));
+  const sy = (v) => 66 - ((v - min) / (max - min)) * 62;
+  $('hz-spark').innerHTML = `<line x1="0" x2="400" y1="${sy(50)}" y2="${sy(50)}" stroke="${css('--dim')}" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline fill="none" stroke="${css('--accent')}" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" points="${pts.map((p, i) => `${((i / (pts.length - 1 || 1)) * 400).toFixed(1)},${sy(p.hz).toFixed(1)}`).join(' ')}"/>`;
+}
+
+// Trains -------------------------------------------------------------------------------------------------------------
+// The board is split-flap: every character sits on its own tile, and a tile that changes flips.
+const flapOld = new Map();
+function flap(key, text, width, cls = '') {
+  const t = String(text).toUpperCase().padEnd(width).slice(0, width), old = flapOld.get(key) || '';
+  flapOld.set(key, t);
+  return `<span class="${cls}">${[...t].map((ch, i) => `<i${old && old[i] !== ch ? ' class="new"' : ''}>${esc(ch)}</i>`).join('')}</span>`;
+}
+let boardSample = false, railSample = false;
+function sampleNote() {
+  const el = $('sample'); el.hidden = !(boardSample || railSample);
+  el.textContent = boardSample && railSample ? 'SAMPLE TRAINS · NOT LIVE' : boardSample ? 'SAMPLE DEPARTURES · NOT LIVE' : 'MAP AND FIGURES ARE SAMPLES';
+}
+async function loadTrains() {
+  if (!config || shown !== 'trains') return;
+  $('stn').textContent = config.station.name;
+  $('stn-sub').textContent = config.destination ? `Trains to ${config.destination.name}` : 'Departures';
+  let b; try { b = await track('trains', getJson('api/trains')); } catch { return; }
+  boardData = b;
+  $('stn').textContent = b.station?.name || config.station.name;
+  boardSample = !!b.sample; sampleNote();
+  const rows = $('rows');
+  rows.style.setProperty('--flap', `${Math.min(1.36, 8.2 / b.services.length).toFixed(2)}rem`); // more rows, smaller tiles
+  rows.innerHTML = b.services.length
+    ? b.services.map((s, i) => `<div class="flap" data-row="${i}">${flap(`t${i}`, s.due, 5)}${flap(`d${i}`, s.destination, 17)}${flap(`p${i}`, s.platform || '', 2)}${flap(`e${i}`, s.status === 'ontime' ? ' ON TIME' : s.status === 'cancelled' ? 'CANCELLED' : s.expected.padStart(9), 9, s.status)}</div>`).join('')
+    : `<div class="empty">${b.error ? 'Train times are not available at the moment' : 'No trains are due in the next two hours'}</div>`;
+  const first = b.services.find((s) => s.status !== 'cancelled');
+  const line = [first?.calls?.length ? `<b>The ${esc(first.due)} to ${esc(first.destination)}</b> calls at ${first.calls.map((c) => esc(c.name) + (c.time ? ` (${esc(c.time)})` : '')).join(', ')}.${first.coaches ? ` ${first.coaches} coaches.` : ''}` : '', ...(b.messages || []).map(esc)].filter(Boolean).join(' &nbsp; • &nbsp; ');
+  const span = $('calls').firstElementChild;
+  if (span.dataset.line !== line) { span.dataset.line = line; span.innerHTML = line; $('calls').style.setProperty('--scroll', `${Math.max(20, line.length / 6)}s`); }
+}
+
+// The map: every station as a faint dot (which draws Britain's railway by itself), every train a bright one.
+let backdrop = null, rail = null, picked = null;
+const where = {}; // for each map, how places turn into points on the screen: used to work out what a finger landed on
+const DOT = ['#3ddc84', '#ffb648', '#ff5d5d', '#b18cff', '#ff5d5d', '#ffc928']; // the last is a steam or special train
+function drawMap() {
+  const cv = $('map'); if (!rail || !backdrop || shown !== 'trains') return;
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const u = w / 432; // one unit is one pixel on the Pi's screen
+  const britain = config.mapArea === 'britain';
+  const mid = britain ? { lat: 54.6, lon: -3.2 } : rail.centre, halfKm = britain ? 560 : 85; // half the height shown
+  const k = h / 2 / halfKm, kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k;
+  const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
+  const inside = (x, y) => x > -5 && x < w + 5 && y > -5 && y < h + 5;
+  where.map = { X, Y, lat: (y) => mid.lat - (y - h / 2) / ky, lon: (x) => mid.lon + (x - w / 2) / kx };
+  $('map-area').textContent = britain ? 'Zoom to region' : 'Show all Britain';
+  c.strokeStyle = css('--line'); c.lineWidth = (britain ? 0.8 : 1.6) * u; c.lineJoin = 'round'; strokeLines(c, tracksNear(mid.lat, mid.lon, britain ? 700 : 150), X, Y);
+  c.fillStyle = css('--dim'); c.globalAlpha = britain ? 0.4 : 0.55;
+  const sr = (britain ? 0.8 : 1.6) * u;
+  for (const [lat, lon] of backdrop.stations) { const x = X(lon), y = Y(lat); if (inside(x, y)) { c.beginPath(); c.arc(x, y, sr, 0, 7); c.fill(); } }
+  c.globalAlpha = 1;
+  const r = (britain ? 1.7 : 4.2) * u;
+  for (const pass of [0, 3, 1, 2, 5]) for (const [lat, lon, code] of rail.trains) { // the late ones, then the specials, are drawn last, on top
+    if (code !== pass) continue;
+    const x = X(lon), y = Y(lat); if (!inside(x, y)) continue;
+    c.fillStyle = DOT[code]; c.shadowColor = DOT[code]; c.shadowBlur = r * 1.5; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    if (code === 5) { c.shadowBlur = 0; c.strokeStyle = DOT[5]; c.lineWidth = 1.5 * u; c.beginPath(); c.arc(x, y, r * 2 + 2 * u, 0, 7); c.stroke(); }
+    if (code === 2 && !britain) { c.shadowBlur = 0; c.strokeStyle = DOT[2]; c.globalAlpha = 0.45; c.lineWidth = u; c.beginPath(); c.arc(x, y, r * 2.3, 0, 7); c.stroke(); c.globalAlpha = 1; }
+  }
+  c.shadowBlur = 0;
+  if (picked) { c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.beginPath(); c.arc(X(picked.lon), Y(picked.lat), r + 7 * u, 0, 7); c.stroke(); } // the train a finger chose
+  c.font = `600 ${12 * u}px system-ui, sans-serif`; c.textBaseline = 'middle';
+  const placed = [];
+  const home = norm(config.station.name);
+  for (const l of [...backdrop.labels].sort((a, b) => (norm(b.name) === home) - (norm(a.name) === home))) {
+    const x = X(l.lon), y = Y(l.lat), name = l.name.replace(/ (Piccadilly|New Street|Kings Cross|Central|Temple Meads|Lime Street|Forster Square|North|Westgate|St Davids|Manchester Road)$/, '');
+    const tw = c.measureText(name).width; if (!inside(x, y) || x + tw + 8 * u > w || y < 14 * u || y > h - 22 * u) continue;
+    if (britain && !['Leeds', 'London', 'Edinburgh', 'Glasgow', 'Manchester', 'Birmingham', 'Cardiff', 'Newcastle', 'Bristol', 'Inverness', 'Aberdeen', 'Norwich', 'Plymouth', 'Carlisle', 'Skipton'].includes(name) && norm(l.name) !== home) continue;
+    if (placed.some((q) => Math.abs(q.y - y) < 13 * u && x < q.x + q.tw + 10 * u && q.x < x + tw + 10 * u)) continue;
+    placed.push({ x, y, tw });
+    c.fillStyle = css('--bg'); c.globalAlpha = 0.6; c.fillRect(x + 5 * u, y - 7 * u, tw + 4 * u, 14 * u); c.globalAlpha = 1;
+    c.fillStyle = norm(l.name) === home ? css('--accent') : css('--text'); c.fillText(name, x + 7 * u, y);
+  }
+}
+const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+async function loadRail() {
+  if (!config || shown !== 'trains') return;
+  try { backdrop ||= await getJson('api/rail/stations'); rail = await track('rail', getJson('api/rail')); } catch { return; }
+  railSample = !!rail.sample; sampleNote();
+  const s = rail.stats, n = (v) => (v == null ? '–' : v.toLocaleString('en-GB'));
+  $('s-moving').textContent = n(s.moving);
+  const diff = s.movingAnHourAgo == null ? null : s.moving - s.movingAnHourAgo;
+  $('s-moving-sub').textContent = diff == null ? '' : diff === 0 ? 'the same as an hour ago' : `${diff > 0 ? 'up' : 'down'} ${Math.abs(diff)} on an hour ago`;
+  $('s-ontime').innerHTML = s.onTimePct == null ? '–' : `${s.onTimePct}<sup>%</sup>`; $('s-ontime-sub').textContent = `${n(s.onTime)} of ${n(s.passenger)} trains`;
+  $('s-late').textContent = n(s.late15); $('s-late-sub').textContent = s.avgLate15 ? `on average ${s.avgLate15} min late` : '';
+  $('s-canx').textContent = n(s.cancelledToday); $('s-canx-sub').textContent = s.cancelledPct == null ? '' : `${s.cancelledPct}% of today's trains`;
+  const d = rail.disruption, label = d ? (rail.sample ? 'Sample: ' : '') + d.level : '';
+  $('disruption').hidden = $('ticker').hidden = !d;
+  if (d) { $('disruption').firstElementChild.textContent = `${label} around ${d.where}`; $('disruption').lastElementChild.textContent = `${d.count} trains 15 minutes or more late`; $('ticker').firstElementChild.textContent = label; $('ticker').lastElementChild.textContent = d.text; }
+  drawDay(rail.series); requestAnimationFrame(drawMap);
+}
+function drawDay(series) {
+  const pts = series.map((p, i) => ({ i, t: new Date(p.t).getTime(), p: p.passenger, f: p.freight })).filter((p) => p.p != null);
+  if (pts.length < 2) { $('day').innerHTML = ''; return; }
+  const W = 1000, H = 120, max = Math.max(...pts.map((p) => p.p + p.f)) * 1.08, now = Date.now();
+  const x = (i) => (i / (series.length - 1)) * W, y = (v) => H - (v / max) * H;
+  const area = (list, top, base) => (list.length < 2 ? '' : `M${list.map((p) => `${x(p.i).toFixed(1)},${y(top(p)).toFixed(1)}`).join('L')}L${[...list].reverse().map((p) => `${x(p.i).toFixed(1)},${y(base(p)).toFixed(1)}`).join('L')}Z`);
+  const past = pts.filter((p) => p.t <= now), ahead = pts.filter((p) => p.t >= now - 10 * 60e3);
+  const nowX = x(past.length ? past.at(-1).i : 0);
+  $('day').innerHTML = [[past, 1], [ahead, 0.35]].map(([l, o]) => `<path opacity="${o}" fill="#4aa6e8" d="${area(l, (p) => p.p + p.f, (p) => p.f)}"/><path opacity="${o}" fill="#a48bf0" d="${area(l, (p) => p.f, () => 0)}"/>`).join('')
+    + `<line x1="${nowX}" x2="${nowX}" y1="0" y2="${H}" stroke="${css('--warn')}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+}
+
+// Railway lines near a point, fetched once per place (none at all is fine: the maps still draw).
+const trackCache = new Map();
+function tracksNear(lat, lon, km) {
+  const key = `${lat.toFixed(1)},${lon.toFixed(1)},${km}`;
+  if (!trackCache.has(key)) { trackCache.set(key, []); getJson(`api/rail/tracks?lat=${lat.toFixed(1)}&lon=${lon.toFixed(1)}&km=${km}`).then((j) => trackCache.set(key, j.lines), () => trackCache.delete(key)); }
+  return trackCache.get(key);
+}
+function strokeLines(c, lines, X, Y) {
+  c.beginPath();
+  for (const l of lines) for (let i = 0; i < l.length; i += 2) { const x = X(l[i + 1]), y = Y(l[i]); if (i) c.lineTo(x, y); else c.moveTo(x, y); }
+  c.stroke();
+}
+
+// Follow a train -----------------------------------------------------------------------------------------------------
+let follow = null, followSkew = 0, zoomMiles = null; // zoomMiles: what the buttons just asked for, until the settings catch up
+const ZOOMS = [2, 3, 5, 9, 14, 20, 30, 50, 80, 120, 200];
+const milesNow = () => zoomMiles ?? config.followMiles ?? 9;
+function zoomBy(dir) {
+  const now = milesNow(), next = dir > 0 ? ZOOMS.find((z) => z > now * 1.05) : [...ZOOMS].reverse().find((z) => z < now * 0.95);
+  if (!next) return;
+  zoomMiles = next; drawFollow();
+  fetch('api/follow/zoom', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ miles: next }) }).catch(() => {});
+}
+$('f-in').addEventListener('click', () => zoomBy(-1));
+$('f-out').addEventListener('click', () => zoomBy(1));
+async function loadFollow() {
+  if (!config?.follow || shown !== 'follow') return;
+  try { follow = await track('follow', getJson('api/follow')); followSkew = follow.now - Date.now(); backdrop ||= await getJson('api/rail/stations'); } catch { return; }
+  drawFollow();
+}
+const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function drawFollow() {
+  if (shown !== 'follow' || !follow?.configured) return;
+  const t = follow.train, now = Date.now() + followSkew;
+  $('f-sample').hidden = !follow.sample;
+  if (!t) {
+    $('f-title').textContent = follow.charter ? 'Steam train' : `${follow.from.name} to ${follow.to.name}`; $('f-where').textContent = follow.charter ? follow.error : follow.error ? 'Train times are not available at the moment.' : 'Waiting for the next train on this journey to appear on the departure board.'; $('f-next').textContent = '';
+    $('f-tag').hidden = true; $('f-stop').textContent = '–'; $('f-count').textContent = ''; $('f-calls').innerHTML = ''; $('f-after').textContent = '';
+    return;
+  }
+  const p = trainAt(t.calls, now), next = t.calls[p.next], late = t.lateMin ? `${t.lateMin} min late` : 'On time';
+  $('f-title').textContent = t.title;
+  $('f-where').textContent = p.state === 'waiting' ? `${late}. Waiting to leave ${t.calls[0].name}.` : p.state === 'arrived' ? `Arrived at ${next.name}.` : p.state === 'at station' ? `${late}, standing at ${t.calls[p.prev].name}.` : `${late}, ${p.frac < 0.5 ? 'leaving' : 'approaching'} ${p.frac < 0.5 ? t.calls[p.prev].name : next.name}.`;
+  if (t.seen === false && p.state !== 'waiting') $('f-where').textContent = 'Not reported by the live feed yet: shown where its timetable puts it.';
+  $('f-next').textContent = [p.state === 'arrived' ? '' : `next: ${t.calls[Math.max(p.next, 1)].name} ${clockFmt.format(t.calls[Math.max(p.next, 1)].t)}`, t.operator, t.coaches ? `${t.coaches} coaches` : ''].filter(Boolean).join(' · ');
+  $('f-tag').hidden = p.state === 'arrived';
+  $('f-speed').textContent = p.state === 'moving' ? `about ${p.speedMph} mph` : p.state === 'waiting' ? 'at the platform' : 'stopped';
+  $('f-late').textContent = late; $('f-late').className = t.lateMin ? 'late' : 'ontime';
+  $('f-label').textContent = p.state === 'waiting' ? `Leaves ${t.calls[0].name}` : p.state === 'arrived' ? 'Arrived' : next.stop === false ? 'Next: passes' : 'Next stop';
+  $('f-stop').textContent = p.state === 'waiting' ? clockFmt.format(t.calls[0].t) : next.name;
+  $('f-count').textContent = p.state === 'arrived' ? (t.special ? 'End of the run' : 'The next train will follow shortly') : `in ${mmss(p.etaMs)}`;
+  $('f-count').style.fontSize = p.state === 'arrived' ? '1.2rem' : '';
+  $('f-prog').style.width = `${(p.state === 'moving' ? p.frac : p.state === 'arrived' ? 1 : 0) * 100}%`;
+  const many = t.calls.length > 11, shownCalls = t.calls.map((c, i) => [c, i]).filter(([c, i]) => !many || c.stop !== false || i === p.next);
+  $('f-calls').innerHTML = shownCalls.map(([c, i]) => `<div data-station="${esc(c.name)}" class="f-call ${c.stop === false ? 'pass ' : ''}${i < p.next || p.state === 'arrived' ? 'passed' : i === p.next && p.state !== 'waiting' ? 'next' : ''}"><i></i><span>${esc(c.name)}${c.stop === false ? ' (passes)' : ''}</span><time>${clockFmt.format(c.t)}</time></div>`).join('');
+  $('f-after').textContent = follow.after.length ? `Then: ${follow.after.map((a) => a.title).join(', then ')}` : '';
+
+  const cv = $('fmap'), w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const miles = milesNow(), u = h / 630, halfKm = (miles * 1.609) / 2, k = h / 2 / halfKm, kx = 111 * Math.cos((p.lat * Math.PI) / 180) * k, ky = 111 * k;
+  const X = (lon) => w / 2 + (lon - p.lon) * kx, Y = (lat) => h / 2 - (lat - p.lat) * ky;
+  where.fmap = { X, Y, extra: t.calls };
+  c.lineJoin = c.lineCap = 'round';
+  c.strokeStyle = css('--line'); c.lineWidth = 2.5 * u; strokeLines(c, tracksNear(p.lat, p.lon, halfKm < 15 ? 40 : halfKm < 50 ? 120 : halfKm < 120 ? 300 : 700), X, Y); // every line nearby
+  $('f-miles').textContent = `${miles} miles`;
+  const route = t.calls.flatMap((s) => [s.lat, s.lon]);
+  c.strokeStyle = t.special ? css('--steam') : css('--dim'); c.globalAlpha = 0.55; c.lineWidth = 7 * u; strokeLines(c, [route], X, Y); // this train's journey (a steam train's whole route in gold)
+  c.strokeStyle = css('--good'); c.globalAlpha = 0.8; strokeLines(c, [[...t.calls.slice(0, p.prev + 1).flatMap((s) => [s.lat, s.lon]), p.lat, p.lon]], X, Y); c.globalAlpha = 1; // the part done
+  // Every station in view is a dot with its name; this train's stops are ringed and named first.
+  const far = miles > 30, labels = [], stops = new Set(t.calls.map((s) => norm(s.name))), seen = new Set();
+  c.fillStyle = css('--dim'); c.globalAlpha = 0.6;
+  for (const [lat, lon, name] of backdrop?.stations || []) {
+    const x = X(lon), y = Y(lat); if (x < 0 || x > w || y < 0 || y > h) continue;
+    c.beginPath(); c.arc(x, y, (far ? 2 : 3.5) * u, 0, 7); c.fill();
+    const key = norm(name); if (stops.has(key) || seen.has(key)) continue; seen.add(key);
+    labels.push({ x: x + 8 * u, y: y - 10 * u, name, small: true, rank: 1000 + Math.hypot(x - w / 2, y - h / 2) });
+  }
+  c.globalAlpha = 1; c.textBaseline = 'middle';
+  t.calls.forEach((s, i) => {
+    const x = X(s.lon), y = Y(s.lat); if (x < -50 || x > w + 50 || y < 0 || y > h) return;
+    c.fillStyle = css('--card'); c.strokeStyle = i < p.next ? css('--good') : i === p.next ? css('--warn') : css('--text'); c.lineWidth = 3 * u;
+    c.beginPath(); c.arc(x, y, (far ? 5 : 7) * (s.stop === false ? 0.6 : 1) * u, 0, 7); c.fill(); c.stroke();
+    labels.push({ x: x + 12 * u, y: y + 8 * u, name: s.name, small: s.stop === false && i !== p.next, rank: (s.stop === false ? 100 : 0) + i === p.next ? 0 : Math.abs(i - p.next) });
+  });
+  // Names go on after the dots: the next stop first, then the other stops, then other stations from the middle
+  // outwards. One that would sit on another name, the train's tag, the heading or the buttons is left off.
+  const headH = $('f-head').offsetHeight;
+  const taken = [{ x: w / 2 - 45 * u, y: h / 2 - 30 * u, tw: 330 * u, th: 60 * u }, { x: w - 90 * u, y: h / 2 - 110 * u, tw: 90 * u, th: 220 * u }];
+  for (const l of labels.sort((a, b) => a.rank - b.rank)) {
+    const size = (l.small ? 13 : 17) * u, th = size * 1.45; c.font = `${l.small ? 500 : 600} ${size}px system-ui, sans-serif`;
+    const tw = c.measureText(l.name).width + 8 * u;
+    if (l.y < headH || l.x + tw > w || l.y + th > h || taken.some((q) => l.x < q.x + q.tw && q.x < l.x + tw && l.y < q.y + (q.th || th) && q.y < l.y + th)) continue;
+    taken.push({ ...l, tw, th });
+    c.fillStyle = css('--bg'); c.globalAlpha = 0.7; c.fillRect(l.x, l.y, tw, th); c.globalAlpha = 1;
+    c.fillStyle = l.small ? css('--dim') : css('--text'); c.fillText(l.name, l.x + 4 * u, l.y + th / 2);
+  }
+  // The train: a short bright bar lying along its direction of travel, with a glow and a ring like the map's late trains.
+  c.save(); c.translate(w / 2, h / 2); c.rotate((((p.bearing ?? 90) - 90) * Math.PI) / 180);
+  const colour = t.lateMin >= 15 ? '#ff5d5d' : t.lateMin >= 5 ? '#ffb648' : '#3ddc84';
+  c.shadowColor = colour; c.shadowBlur = 22 * u; c.fillStyle = '#f4f7fb'; c.beginPath(); c.roundRect(-26 * u, -7 * u, 52 * u, 14 * u, 7 * u); c.fill();
+  c.shadowBlur = 0; c.fillStyle = colour; c.beginPath(); c.roundRect(12 * u, -7 * u, 14 * u, 14 * u, 7 * u); c.fill(); c.restore();
+  c.strokeStyle = colour; c.globalAlpha = 0.4; c.lineWidth = 2 * u; c.beginPath(); c.arc(w / 2, h / 2, 40 * u, 0, 7); c.stroke(); c.globalAlpha = 1;
+}
+
+
+// Touch --------------------------------------------------------------------------------------------------------------
+// A tap opens a sheet of detail over the view; buttons on it change what the display shows (on the display's own
+// screen only: anywhere else, such as a TV showing this page, they do nothing and say so).
+let sheetTimer = null;
+function openSheet(html) {
+  $('sheet-body').innerHTML = html; $('sheet').hidden = false;
+  clearTimeout(sheetTimer); sheetTimer = setTimeout(closeSheet, 60_000);
+  override = { view: shown, until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; // stay on this view meanwhile
+}
+function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (picked) { picked = null; drawMap(); } }
+async function act(what) {
+  let r; try { r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = null; }
+  if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'This can be changed on the display\'s own screen, or by asking Claude.')}</p>`); return; }
+  closeSheet(); if (what.do !== 'mapArea') override = null; pollConfig();
+}
+$('sheet-x').addEventListener('click', closeSheet);
+$('sheet').addEventListener('click', (e) => {
+  if (e.target === $('sheet')) return closeSheet();
+  const b = e.target.closest('[data-act],[data-station],[data-steam]'); if (!b) return;
+  if (b.dataset.act) act(JSON.parse(b.dataset.act)); else if (b.dataset.station) openStation(b.dataset.station); else { closeSheet(); followSteam(b.dataset.steam); }
+});
+const actBtn = (label, what, cls = '') => `<button class="${cls}" data-act="${esc(JSON.stringify(what))}">${esc(label)}</button>`;
+const sampleBadge = (on) => (on ? ' <span class="badge">SAMPLE · NOT LIVE</span>' : '');
+
+async function openStation(name) {
+  openSheet(`<h1>${esc(name)}</h1><p class="dim">Loading…</p>`);
+  let d; try { d = await getJson(`api/station?name=${encodeURIComponent(name)}`); } catch { return openSheet(`<h1>${esc(name)}</h1><p>No information for this station.</p>`); }
+  const b = d.board, st = d.station;
+  const rows = !b ? '<p class="dim">No departure board for this station.</p>' : b.services.length
+    ? `<div class="sheet-rows">${b.services.map((x) => `<button data-act="${esc(JSON.stringify({ do: 'follow', from: st.name, to: x.destination }))}"><b>${esc(x.due)}</b><span>${esc(x.destination)}</span><span>${x.platform ? 'P' + esc(x.platform) : ''}</span><span class="${x.status}">${x.status === 'ontime' ? 'On time' : esc(x.expected)}</span><i>${d.local ? 'Follow ›' : ''}</i></button>`).join('')}</div>`
+    : `<p class="dim">${b.error ? 'Train times are not available at the moment.' : 'No trains are due in the next two hours.'}</p>`;
+  const steamLines = d.steam.map((x) => `<p>🚂 <b>${esc(x.headcode)} ${esc(x.name || '')}</b> ${x.calls ? 'calls' : 'passes'} about ${clockFmt.format(x.at)}${d.steamSample ? ' <span class="badge">SAMPLE</span>' : ''}</p>`).join('');
+  openSheet(`<h1>${esc(st.name)}<small>${esc(st.crs || '')}</small></h1><p class="dim">Departures${sampleBadge(b?.sample)}</p>${rows}${steamLines}
+    ${d.local ? `<div class="sheet-actions">${st.crs && !d.home ? actBtn('Show this station on the board', { do: 'station', name: st.name }, 'main') : ''}${actBtn('Watch for steam here', { do: 'steamSite', name: st.name })}</div>` : ''}`);
+}
+async function openTrain(lat, lon) {
+  let t; try { t = await getJson(`api/rail/train?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`); } catch { return; }
+  picked = { lat: t.lat, lon: t.lon }; drawMap();
+  const kind = { passenger: 'Passenger train', freight: 'Freight train', special: 'Special train' }[t.kind];
+  const seen = t.reportedMinAgo == null ? '' : t.reportedMinAgo < 1 ? ', just now' : `, ${t.reportedMinAgo} min ago`;
+  openSheet(`<h1>${esc(t.headcode || kind)}${t.headcode ? `<small>${kind}</small>` : ''}${sampleBadge(t.sample)}</h1>
+    <p>${t.sample ? 'At' : 'Last reported at'} <b>${esc(t.place || 'an unnamed place')}</b>${seen}</p>
+    <p class="${t.lateMin >= 5 ? '' : 'dim'}">${t.lateMin >= 1 ? `Running <b>${t.lateMin} min late</b>` : 'Running on time'}${t.trainsHere > 1 ? ` · ${t.trainsHere} trains at this spot` : ''}</p>
+    <p class="dim">A train shows at the last station it reported from, ringed on the map.</p>
+    ${t.place ? `<div class="sheet-actions"><button class="main" data-station="${esc(t.place)}">${esc(t.place)} station ›</button></div>` : ''}`);
+}
+// What is under a finger on a map: the nearest of a list of [lat, lon, …] within reach pixels.
+function nearest(m, list, x, y, reach) {
+  let best = null; for (const it of list) { const d = Math.hypot(m.X(it[1]) - x, m.Y(it[0]) - y); if (d < reach && (!best || d < best.d)) best = { d, it }; }
+  return best?.it;
+}
+for (const id of ['map', 'fmap', 'smap']) $(id).addEventListener('click', (e) => {
+  const m = where[id]; if (!m || !backdrop) return;
+  const box = e.currentTarget.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, reach = Math.max(22, box.height / 22);
+  if (id === 'smap' && steam) { const c = nearest(m, steam.charters.filter((c) => c.state !== 'unseen').map((c) => [c.lat, c.lon, c]), x, y, reach * 1.3); if (c) return tapCharter(c[2]); }
+  if (id === 'map' && rail) { const t = nearest(m, rail.trains, x, y, reach); if (t) return openTrain(t[0], t[1]); }
+  const s = nearest(m, [...(m.extra || []).map((c) => [c.lat, c.lon, c.name]), ...backdrop.stations], x, y, reach * 1.2);
+  if (s) openStation(s[2]);
+});
+// A tap on a steam train follows it straight away; one with no known route (nothing to follow) shows what is known.
+function tapCharter(c) { if (c.hasRoute !== false) followSteam(c.id); else openCharter(c); }
+function openCharter(c) {
+  const kind = { yes: 'Steam', likely: 'Likely steam', unknown: 'Special train', no: 'Not steam' }[c.steam];
+  openSheet(`<h1>${esc(c.headcode)}<small>${esc(c.name || '')}</small>${sampleBadge(steam.sample)}</h1>
+    <p><b>${kind}</b>${c.locomotive ? ': ' + esc(c.locomotive) : ''}${c.operator ? ' · ' + esc(c.operator) : ''}</p>
+    ${c.from ? `<p>${esc(c.from)} to ${esc(c.to)}</p>` : ''}
+    ${c.reported?.place ? `<p>Last reported at <b>${esc(c.reported.place)}</b> ${clockFmt.format(c.reported.at)}${c.lateMin ? `, ${c.lateMin} min late` : ', on time'}</p>` : ''}
+    <p>${c.state === 'unseen' ? 'Planned to be running, but the live feed has not reported it: it may not be running.' : c.state === 'waiting' ? `Leaves ${esc(c.from)} at ${clockFmt.format(c.starts)}` : `${c.milesAway} miles from ${esc(steam.site.name)}${c.nextPlace ? ', next ' + esc(c.nextPlace) : ''}${c.speedMph ? `, about ${c.speedMph} mph` : ''}`}</p>
+    ${c.site && !c.site.passed && c.site.at ? `<p>Passes ${esc(steam.site.name)} about <b>${clockFmt.format(c.site.at)}</b></p>` : ''}
+    <div class="sheet-actions">${c.hasRoute ? `<button class="main" data-steam="${esc(c.id)}">Follow this train</button>` : ''}${c.nextPlace ? `<button data-station="${esc(c.nextPlace)}">${esc(c.nextPlace)} station ›</button>` : ''}</div>`);
+}
+// Trains screen: a row of the board, the station's name, the map's reach.
+$('rows').addEventListener('click', (e) => {
+  const s = boardData?.services[e.target.closest('[data-row]')?.dataset.row]; if (!s) return;
+  openSheet(`<h1>${esc(s.due)} to ${esc(s.destination)}${sampleBadge(boardData.sample)}</h1>
+    <p>${s.status === 'ontime' ? 'On time' : s.status === 'cancelled' ? '<b>Cancelled</b>' : `Expected <b>${esc(s.expected)}</b>`}${s.platform ? ` · platform ${esc(s.platform)}` : ''}${s.operator ? ` · ${esc(s.operator)}` : ''}${s.coaches ? ` · ${s.coaches} coaches` : ''}</p>
+    ${s.reason ? `<p class="dim">${esc(s.reason)}</p>` : ''}
+    <div class="sheet-rows two">${(s.calls || []).slice(0, 9).map((c) => `<button data-station="${esc(c.name)}"><span>${esc(c.name)}</span><span>${esc(c.time || '')}</span></button>`).join('')}</div>
+    ${s.status === 'cancelled' ? '' : `<div class="sheet-actions">${actBtn('Follow this train', { do: 'follow', from: boardData.station.name, to: s.destination }, 'main')}</div>`}`);
+});
+$('stn').addEventListener('click', () => openStation($('stn').textContent));
+$('map-area').addEventListener('click', () => act({ do: 'mapArea' }));
+// Follow screen: a stop in the list opens its station; the train's own tag offers to stop following.
+$('f-calls').addEventListener('click', (e) => { const n = e.target.closest('[data-station]')?.dataset.station; if (n) openStation(n); });
+$('f-tag').addEventListener('click', () => openSheet(`<h1>${esc($('f-title').textContent)}</h1><p>${esc($('f-where').textContent)}</p><p class="dim">${esc($('f-next').textContent)}</p><div class="sheet-actions">${actBtn('Stop following', { do: 'unfollow' }, 'main')}</div>`));
+// Grid screen: a fuel, a cable, a moment in the last 24 hours, and what the two dials mean.
+const spark = (vals, colour) => { const max = Math.max(...vals, 1), W = 1000, H = 100; return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path fill="${colour}" opacity=".85" d="M0,${H}L${vals.map((v, i) => `${((i / (vals.length - 1)) * W).toFixed(1)},${(H - (v / max) * H * 0.96).toFixed(1)}`).join('L')}L${W},${H}Z"/></svg>`; };
+$('mix').addEventListener('click', (e) => {
+  const key = e.target.closest('[data-fuel]')?.dataset.fuel, m = gridData?.mix.find((x) => x.key === key); if (!m) return;
+  const h = gridData.history.filter((p) => p[key] != null), vals = h.map((p) => p[key] || 0);
+  let detail = '<p class="dim">No history for this one.</p>';
+  if (vals.length > 2) { const lo = vals.indexOf(Math.min(...vals)), hi = vals.indexOf(Math.max(...vals)); detail = `${spark(vals, css('--' + key) || css('--text'))}<p class="dim">Last 24 hours: lowest ${gw(vals[lo])} GW at ${clockFmt.format(new Date(h[lo].t))}, highest ${gw(vals[hi])} GW at ${clockFmt.format(new Date(h[hi].t))}</p>`; }
+  openSheet(`<h1>${esc(m.label)}</h1><p><span class="big">${gw(m.mw)}</span> GW now · ${m.pct.toFixed(0)}% of Britain's power</p>${detail}`);
+});
+$('links').addEventListener('click', (e) => {
+  const c = gridData?.interconnectors.find((x) => x.country === e.target.closest('[data-link]')?.dataset.link); if (!c) return;
+  const mw = Math.round(c.mw);
+  openSheet(`<h1>${esc(c.country)}</h1><p><span class="big">${gw(Math.abs(mw))}</span> GW ${mw > 20 ? 'coming to Britain' : mw < -20 ? 'going from Britain' : ': nothing flowing'}</p>
+    ${(c.links || []).length ? `<div class="sheet-rows two">${c.links.map((l) => `<div><span>${esc(l.name)}</span><span>${gw(Math.abs(l.mw))} GW ${l.mw >= 0 ? 'in' : 'out'}</span></div>`).join('')}</div>` : ''}
+    <p class="dim">Undersea cables let Britain buy power when it is cheaper abroad and sell when there is plenty here.</p>`);
+});
+$('history').addEventListener('click', (e) => {
+  const h = gridData?.history; if (!h?.length) return;
+  const box = e.currentTarget.getBoundingClientRect(), p = h[Math.round(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * (h.length - 1))];
+  const parts = FUEL_ORDER.map((k) => [k, p[k] || 0]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]), total = parts.reduce((s, x) => s + x[1], 0);
+  const label = (k) => gridData.mix.find((m) => m.key === k)?.label || k;
+  openSheet(`<h1>At ${clockFmt.format(new Date(p.t))}</h1><p><span class="big">${gw(total)}</span> GW being made</p>
+    <div class="sheet-rows two">${parts.map(([k, v]) => `<div><span style="color:${css('--' + k) || 'inherit'}">${esc(label(k))}</span><span>${gw(v)} GW · ${((v / total) * 100).toFixed(0)}%</span></div>`).join('')}</div>`);
+});
+document.querySelector('[data-panel=frequency]').addEventListener('click', () => openSheet(`<h1>Grid frequency</h1><p><span class="big">${esc($('hz').textContent)}</span> Hz ${esc($('hz-note').textContent)}</p>
+  <p>The whole grid hums at 50 Hz. When more power is being used than made it sags a little; when more is being made it rises. The control room keeps it between 49.8 and 50.2.</p>`));
+document.querySelector('[data-panel=carbon]').addEventListener('click', () => openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> g CO₂ per kWh across Britain · <b>${esc($('ci-reg').textContent)}</b> in ${esc($('ci-reg-name').textContent)}</p>
+  <p>How much carbon dioxide is given off for each unit of electricity used right now. Windy, sunny hours are low; still, dark evenings on gas are high.</p>`));
+
+// Steam finder -------------------------------------------------------------------------------------------------------
+let steam = null;
+const followSteam = (id) => { if (id) fetch('api/steam/follow', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }).then(() => { override = null; return pollConfig(); }).catch(() => {}); };
+$('steam-alert').addEventListener('click', () => followSteam($('steam-alert').dataset.id));
+$('s-list').addEventListener('click', (e) => { const c = steam?.charters.find((x) => x.id === e.target.closest('button')?.dataset.id); if (c) tapCharter(c); });
+async function loadSteam() {
+  if (!config) return;
+  try { steam = await getJson('api/steam'); backdrop ||= await getJson('api/rail/stations'); } catch { return; }
+  // The alert shows on every view, except while that very train is the one being followed.
+  const a = steam.alert, el = $('steam-alert'), following = shown === 'follow' && config.follow?.charter === a?.id;
+  el.hidden = !a || following; if (a) { el.dataset.id = a.id; el.firstElementChild.textContent = steam.sample ? 'SAMPLE' : 'STEAM'; el.children[1].textContent = a.text; }
+  if (shown !== 'steam') return;
+  const list = steam.charters, moving = list.filter((c) => c.state !== 'waiting' && c.state !== 'unseen');
+  $('s-sample').hidden = !steam.sample; $('s-site').textContent = `${steam.miles} miles around ${steam.site.name}`;
+  const coming = list.filter((c) => c.site && !c.site.passed);
+  $('s-summary').innerHTML = `<b>${moving.length}</b> on the move in Britain. ${coming.length ? `<b>${coming.length}</b> due past ${esc(steam.site.name)}.` : `None due past ${esc(steam.site.name)}.`} Alerts ${steam.alerts ? 'on' : 'off'}.`;
+  const kind = { yes: 'Steam', likely: 'Likely steam', unknown: 'Special', no: 'Not steam' };
+  $('s-list').innerHTML = list.filter((c) => c.state !== 'unseen' || c.site).slice(0, 7).map((c) => {
+    const near = c.site && !c.site.passed ? `Passes ${esc(steam.site.name)} ${c.site.at ? 'about ' + clockFmt.format(c.site.at) : 'soon'}` : '';
+    const where = c.state === 'unseen' ? 'Planned, but not reported running' : c.state === 'waiting' ? `Leaves ${esc(c.from)} ${clockFmt.format(c.starts)}` : `${c.milesAway} miles away${c.nextPlace ? ', next ' + esc(c.nextPlace) : ''}`;
+    return `<button class="s-row ${c.steam} ${c.state === 'waiting' || c.state === 'unseen' ? 'waiting' : ''}" data-id="${esc(c.id)}"><code>${esc(c.headcode)}</code><b>${esc(c.name || (c.from ? `${c.from} to ${c.to}` : 'Special train'))}</b>
+      <small>${kind[c.steam]}${c.locomotive ? ': ' + esc(c.locomotive) : ''} · ${esc(c.from ? `${c.from} to ${c.to}` : c.operator || 'route not known yet')}</small><small class="${near ? 'near' : ''}">${near || where}</small></button>`;
+  }).join('') || '<p>No steam or special trains are running at the moment.</p>';
+  requestAnimationFrame(drawSteam);
+}
+function drawSteam() {
+  const cv = $('smap'); if (!steam || shown !== 'steam') return;
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const u = Math.min(w, h) / 600, mid = { lat: 54.4, lon: -3.0 }, k = Math.min(h / 1040, w / 700), kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k; // all of Britain
+  const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
+  where.smap = { X, Y };
+  c.lineJoin = c.lineCap = 'round';
+  c.strokeStyle = css('--line'); c.lineWidth = 0.8 * u; strokeLines(c, tracksNear(mid.lat, mid.lon, 800), X, Y);
+  c.fillStyle = css('--dim'); c.globalAlpha = 0.4;
+  for (const [lat, lon] of backdrop?.stations || []) { c.beginPath(); c.arc(X(lon), Y(lat), 0.9 * u, 0, 7); c.fill(); }
+  c.globalAlpha = 1;
+  // The chosen place, with the ring an alert is raised inside.
+  const sx = X(steam.site.lon), sy = Y(steam.site.lat);
+  c.strokeStyle = css('--accent'); c.lineWidth = 1.5 * u; c.setLineDash([4 * u, 4 * u]); c.beginPath(); c.arc(sx, sy, Math.max(steam.miles * 1.609 * k, 5 * u), 0, 7); c.stroke(); c.setLineDash([]);
+  c.fillStyle = css('--accent'); c.beginPath(); c.arc(sx, sy, 3 * u, 0, 7); c.fill();
+  const gold = css('--steam'), placed = [];
+  for (const t of steam.charters) { // each route: the part done solid, the part to come faint
+    if (t.route.length < 2) continue;
+    if (t.state === 'unseen') continue;
+    c.strokeStyle = gold; c.lineWidth = 2.5 * u; c.globalAlpha = t.state === 'waiting' ? 0.18 : 0.35; strokeLines(c, [t.route.flatMap(([la, lo]) => [la, lo])], X, Y);
+    if (t.state !== 'waiting' && t.hasRoute) { c.globalAlpha = 0.9; strokeLines(c, [[...t.route.slice(0, t.done + 1).flatMap(([la, lo]) => [la, lo]), t.lat, t.lon]], X, Y); }
+  }
+  c.globalAlpha = 1; c.font = `700 ${13 * u}px system-ui, sans-serif`; c.textBaseline = 'middle';
+  for (const t of steam.charters) {
+    if (t.state === 'unseen') continue;
+    const x = X(t.lon), y = Y(t.lat), wait = t.state === 'waiting';
+    c.fillStyle = wait ? css('--card') : gold; c.strokeStyle = gold; c.lineWidth = 2 * u; c.shadowColor = gold; c.shadowBlur = wait ? 0 : 12 * u;
+    c.beginPath(); c.arc(x, y, 6 * u, 0, 7); c.fill(); c.shadowBlur = 0; c.stroke();
+    const label = `${t.headcode}${t.name ? ' ' + t.name.replace(/^The /, '') : ''}`, tw = c.measureText(label).width + 8 * u;
+    let lx = x + 10 * u, ly = y - 9 * u; if (lx + tw > w) lx = x - 10 * u - tw;
+    if (placed.some((q) => Math.abs(q.y - ly) < 18 * u && lx < q.x + q.tw && q.x < lx + tw)) ly += 20 * u;
+    if (placed.some((q) => Math.abs(q.y - ly) < 18 * u && lx < q.x + q.tw && q.x < lx + tw)) continue;
+    placed.push({ x: lx, y: ly, tw });
+    c.fillStyle = css('--bg'); c.globalAlpha = 0.75; c.fillRect(lx, ly, tw, 18 * u); c.globalAlpha = 1;
+    c.fillStyle = wait ? css('--dim') : css('--text'); c.fillText(label, lx + 4 * u, ly + 9 * u);
+  }
+  c.font = `600 ${13 * u}px system-ui, sans-serif`; c.fillStyle = css('--accent'); c.fillText(steam.site.name, sx + 8 * u, sy + 12 * u);
+}
+
+function refreshAll() { loadGrid(); loadFreq(); loadTrains(); loadRail(); loadFollow(); loadSteam(); }
+setInterval(loadSteam, 20_000);
+setInterval(tick, 1000);
+setInterval(pollConfig, 10_000);
+setInterval(loadGrid, 60_000);
+setInterval(loadFreq, 15_000);
+setInterval(loadTrains, 30_000);
+setInterval(loadRail, 20_000);
+setInterval(loadFollow, 20_000);
+setInterval(drawFollow, 1000);
+addEventListener('resize', drawMap);
+tick(); pollConfig();

@@ -1,0 +1,126 @@
+// Live grid data, fetched by the Pi and cached so the screen (and any side gadget) reads one tidy document.
+// Every source is cached on its own; when one fails the last good value is served and named in `stale`.
+const ELEXON = 'https://data.elexon.co.uk/bmrs/api/v1';
+const CARBON = 'https://api.carbonintensity.org.uk';
+const UA = { 'user-agent': 'gridboard/0.1 (desk display)', accept: 'application/json' };
+
+const cache = new Map();
+async function cached(key, ttlMs, fn) {
+  const hit = cache.get(key) || {};
+  if (hit.at && Date.now() - hit.at < ttlMs) return hit;
+  if (hit.retryAt > Date.now()) return hit; // a source that just failed is left alone for a moment
+  if (!hit.pending) {
+    hit.pending = fn().then((value) => { Object.assign(hit, { value, at: Date.now(), error: null }); })
+      .catch((e) => { hit.error = e.message; hit.at = hit.value === undefined ? 0 : hit.at; hit.retryAt = Date.now() + 20_000; })
+      .finally(() => { hit.pending = null; });
+    cache.set(key, hit);
+  }
+  // First load waits; afterwards a refresh in flight never holds the screen up.
+  if (hit.value === undefined) await hit.pending;
+  return hit;
+}
+const getJson = async (url) => {
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error(`${new URL(url).hostname} answered ${r.status}`);
+  return r.json();
+};
+const iso = (d) => new Date(d).toISOString().replace(/\.\d+Z$/, 'Z');
+
+export const FUELS = [
+  { key: 'wind', label: 'Wind', codes: ['WIND'] },
+  { key: 'solar', label: 'Solar', codes: [] },
+  { key: 'gas', label: 'Gas', codes: ['CCGT', 'OCGT'] },
+  { key: 'nuclear', label: 'Nuclear', codes: ['NUCLEAR'] },
+  { key: 'biomass', label: 'Biomass', codes: ['BIOMASS'] },
+  { key: 'hydro', label: 'Hydro', codes: ['NPSHYD'] },
+  { key: 'storage', label: 'Pumped storage', codes: ['PS'] },
+  { key: 'imports', label: 'Imports', codes: [] },
+  { key: 'other', label: 'Other', codes: ['OTHER', 'OIL', 'COAL'] },
+];
+export const LINKS = {
+  INTFR: ['IFA', 'France'], INTIFA2: ['IFA2', 'France'], INTELEC: ['ElecLink', 'France'],
+  INTNED: ['BritNed', 'Netherlands'], INTNEM: ['Nemo Link', 'Belgium'], INTNSL: ['North Sea Link', 'Norway'],
+  INTVKL: ['Viking Link', 'Denmark'], INTIRL: ['Moyle', 'Ireland'], INTEW: ['East–West', 'Ireland'], INTGRNL: ['Greenlink', 'Ireland'],
+};
+
+// rows: [{ fuelType, generation }] for one moment. Returns the mix (MW per fuel), flows per country and the total.
+export function buildMix(rows, solarMw = 0) {
+  const by = Object.fromEntries(rows.map((r) => [r.fuelType, r.generation || 0]));
+  const countries = {};
+  let net = 0;
+  for (const [code, [name, country]] of Object.entries(LINKS)) {
+    const mw = by[code] || 0; net += mw;
+    (countries[country] ||= { country, mw: 0, links: [] }).mw += mw;
+    countries[country].links.push({ name, mw });
+  }
+  const mix = FUELS.map((f) => ({
+    key: f.key, label: f.label,
+    mw: Math.max(0, Math.round(f.key === 'solar' ? solarMw : f.key === 'imports' ? net : f.codes.reduce((s, c) => s + (by[c] || 0), 0))),
+  }));
+  const totalMw = mix.reduce((s, m) => s + m.mw, 0);
+  for (const m of mix) m.pct = totalMw ? (m.mw / totalMw) * 100 : 0;
+  const order = ['Norway', 'Denmark', 'Netherlands', 'Belgium', 'France', 'Ireland'];
+  return { mix, totalMw, exportsMw: Math.max(0, -Math.round(net)), interconnectors: order.map((c) => countries[c]).filter(Boolean) };
+}
+
+const latestFuel = () => cached('fuelinst', 90_000, async () => {
+  const { data } = await getJson(`${ELEXON}/datasets/FUELINST?format=json`);
+  const latest = data.reduce((m, r) => (r.startTime > m ? r.startTime : m), '');
+  return { at: latest, rows: data.filter((r) => r.startTime === latest) };
+});
+const solar = () => cached('pvlive', 5 * 60_000, async () => {
+  const j = await getJson('https://api.pvlive.uk/pvlive/api/v4/gsp/0');
+  return { at: j.data[0][1], mw: j.data[0][2] || 0 };
+});
+const carbonNational = () => cached('ci', 5 * 60_000, async () => (await getJson(`${CARBON}/intensity`)).data[0]);
+const carbonRegion = (pc) => cached(`ci:${pc}`, 5 * 60_000, async () => {
+  const d = (await getJson(`${CARBON}/regional/postcode/${encodeURIComponent(pc)}`)).data[0];
+  return { name: d.shortname, intensity: d.data[0].intensity, mix: d.data[0].generationmix };
+});
+const history = () => cached('history', 10 * 60_000, async () => {
+  const end = new Date(), start = new Date(end - 24 * 3600e3);
+  const [gen, pv] = await Promise.all([
+    getJson(`${ELEXON}/generation/outturn/summary?startTime=${iso(start)}&endTime=${iso(end)}&includeNegativeGeneration=true&format=json`),
+    getJson(`https://api.pvlive.uk/pvlive/api/v4/gsp/0?start=${iso(start)}&end=${iso(end)}`).catch(() => ({ data: [] })),
+  ]);
+  // PV_Live gives one figure per half hour, stamped at its end; Elexon's points are finer and stamped at their start.
+  const sun = new Map(pv.data.map(([, t, mw]) => [new Date(t).getTime(), mw || 0]));
+  const HALF = 30 * 60e3;
+  const newest = Math.max(0, ...sun.keys()); // the half hour in progress has no figure yet: carry the last one
+  return gen.map((p) => {
+    const m = buildMix(p.data, sun.get(Math.floor(new Date(p.startTime).getTime() / HALF) * HALF + HALF) ?? (new Date(p.startTime).getTime() >= newest - HALF ? sun.get(newest) : 0) ?? 0);
+    return { t: p.startTime, ...Object.fromEntries(m.mix.map((x) => [x.key, x.mw])) };
+  });
+});
+const weather = (place) => cached(`wx:${place.lat},${place.lon}`, 10 * 60_000, async () => {
+  const j = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}&current=temperature_2m,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation,weather_code&wind_speed_unit=mph`);
+  const c = j.current;
+  return { tempC: c.temperature_2m, windMph: c.wind_speed_10m, windDeg: c.wind_direction_10m, cloudPct: c.cloud_cover, rainMm: c.precipitation, code: c.weather_code };
+});
+
+export async function gridSnapshot(config) {
+  const parts = { fuel: latestFuel(), solar: solar(), carbon: carbonNational(), region: carbonRegion(config.postcode), history: history(), weather: weather(config.place) };
+  const got = Object.fromEntries(await Promise.all(Object.entries(parts).map(async ([k, p]) => [k, await p])));
+  const stale = Object.entries(got).filter(([, h]) => h.error).map(([k]) => k);
+  const v = (k) => got[k].value;
+  const m = v('fuel') ? buildMix(v('fuel').rows, v('solar')?.mw || 0) : null;
+  return {
+    generatedAt: new Date().toISOString(),
+    dataAt: v('fuel')?.at || null,
+    ...(m || { mix: [], totalMw: 0, exportsMw: 0, interconnectors: [] }),
+    carbon: { national: v('carbon')?.intensity || null, region: v('region') ? { name: v('region').name, ...v('region').intensity } : null },
+    history: v('history') || [],
+    weather: v('weather') ? { place: config.place.name, ...v('weather') } : null,
+    stale,
+  };
+}
+
+export async function frequency() {
+  const h = await cached('freq', 14_000, async () => {
+    const to = new Date(), from = new Date(to - 20 * 60e3);
+    const { data } = await getJson(`${ELEXON}/system/frequency?from=${iso(from)}&to=${iso(to)}&format=json`);
+    return data.map((d) => ({ t: d.measurementTime, hz: d.frequency })).sort((a, b) => (a.t < b.t ? -1 : 1));
+  });
+  const points = h.value || [];
+  return { latest: points.at(-1) || null, points, stale: !!h.error };
+}

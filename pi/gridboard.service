@@ -1,0 +1,22 @@
+# Gridboard's server on the Pi. Runs as the desktop user (install.sh fills in the name) so the preview tool can
+# photograph that user's screen. Settings and custom views live in /var/lib/gridboard; secrets in /etc/gridboard/env.
+[Unit]
+Description=Gridboard display server
+After=network.target
+
+[Service]
+User=__USER__
+WorkingDirectory=/opt/gridboard
+EnvironmentFile=/etc/gridboard/env
+Environment=NODE_ENV=production PORT=3002 GRIDBOARD_DATA=/var/lib/gridboard XDG_RUNTIME_DIR=/run/user/__UID__ WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/bin/node server/server.js
+Restart=always
+RestartSec=3
+MemoryMax=300M
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gridboard
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

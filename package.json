@@ -1,0 +1,20 @@
+{
+  "name": "gridboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A desk display of Britain's live power grid and a station departure board, configured by talking to Claude (MCP).",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch --env-file-if-exists=.env server/server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "qrcode-generator": "^2.0.4",
+    "zod": "^4.6.7"
+  }
+}

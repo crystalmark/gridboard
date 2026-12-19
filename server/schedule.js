@@ -1,0 +1,119 @@
+// Network Rail's SCHEDULE feed: the planned route and times of every train. Only the specials are kept (headcodes
+// with a Z: 1Z charters, 5Z their empty coaches, 0Z engines on their own), which is what lets a live steam train
+// be followed and its passing time worked out. The whole day's file is fetched once a day with the same login as
+// the train-movements feed (the account needs the SCHEDULE feed ticked) and read as it arrives, so memory stays small.
+import { createGunzip } from 'node:zlib';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { GEO } from './national.js';
+import { secret } from './secrets.js';
+
+const URL_FULL = 'https://publicdatafeeds.networkrail.co.uk/ntrod/CifFileAuthenticate?type=CIF_ALL_FULL_DAILY&day=toc-full';
+const byTiploc = new Map(GEO.map((g) => [g[0], g]));
+export const SPECIAL = /^[015]Z\d\d$/;
+const OPERATORS = { WR: 'West Coast Railways', LS: 'Locomotive Services', TY: 'Vintage Trains' };
+const london = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' });
+export const dayOf = (ms) => london.format(new Date(ms)); // 2026-12-19
+// Midnight in London on a date, as epoch ms.
+function midnight(date) { const guess = Date.parse(date + 'T00:00:00Z'); for (const off of [0, -3600e3]) if (new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(guess + off) === '00') return guess + off; return guess; }
+const mins = (t) => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(2, 4)) + (t[4] === 'H' ? 0.5 : 0) : null);
+
+// One line of the file → a compact record, or null if it is not a special we can place on the map.
+export function parseSchedule(line) {
+  const s = line.JsonScheduleV1; if (!s) return null;
+  const seg = s.schedule_segment || {}, head = seg.signalling_id;
+  if (s.CIF_stp_indicator !== 'C' && !SPECIAL.test(head || '')) return null;
+  const rec = { uid: s.CIF_train_uid, stp: s.CIF_stp_indicator, from: s.schedule_start_date, to: s.schedule_end_date, days: s.schedule_days_runs, del: s.transaction_type === 'Delete' };
+  if (rec.stp === 'C' || rec.del) return rec; // a cancellation (kept only if it is for a special we hold)
+  let last = -1, add = 0; const route = [];
+  for (const l of seg.schedule_location || []) {
+    const g = byTiploc.get(l.tiploc_code), m = mins(l.departure || l.pass || l.arrival); if (m == null) continue;
+    if (m + add < last - 600) add += 1440; // past midnight
+    last = m + add; if (!g) continue;  // junctions and sidings have no place on the map
+    const stop = l.location_type === 'LO' || l.location_type === 'LT' || !!(l.arrival && l.departure) && !l.pass;
+    route.push({ name: g[1], lat: g[2], lon: g[3], m: last, stop });
+  }
+  if (route.length < 2) return null;
+  return { ...rec, headcode: head, atoc: s.atoc_code || null, route };
+}
+// A very-short-term plan from the VSTP feed (same facts, different shape) → the same compact record.
+export function parseVstp(msg) {
+  const s = msg?.VSTPCIFMsgV1?.schedule; if (!s) return null;
+  const seg = [s.schedule_segment].flat()[0] || {}, head = (seg.signalling_id || '').trim(), uid = (s.CIF_train_uid || '').trim();
+  const rec = { uid, stp: s.CIF_stp_indicator, from: s.schedule_start_date, to: s.schedule_end_date, days: s.schedule_days_runs, del: s.transaction_type === 'Delete' || s.CIF_stp_indicator === 'C' };
+  if (!uid || !rec.from) return null;
+  if (rec.del) return rec;
+  if (!SPECIAL.test(head)) return null;
+  let last = -1, add = 0; const route = [], locs = seg.schedule_location || [], t = (x) => (x && x.trim().length >= 4 ? Number(x.slice(0, 2)) * 60 + Number(x.slice(2, 4)) + (x.slice(4, 6) === '30' ? 0.5 : 0) : null);
+  locs.forEach((l, i) => {
+    const arr = t(l.scheduled_arrival_time), dep = t(l.scheduled_departure_time), pass = t(l.scheduled_pass_time), m = dep ?? pass ?? arr; if (m == null) return;
+    if (m + add < last - 600) add += 1440;
+    last = m + add; const g = byTiploc.get((l.location?.tiploc?.tiploc_id || '').trim()); if (!g) return;
+    route.push({ name: g[1], lat: g[2], lon: g[3], m: last, stop: pass == null && (i === 0 || i === locs.length - 1 || (arr != null && dep != null)) });
+  });
+  if (route.length < 2) return null;
+  return { ...rec, headcode: head, atoc: (seg.atoc_code || '').trim() || null, route };
+}
+const runsOn = (r, date) => r.from <= date && date <= r.to && r.days?.[(new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7] === '1';
+
+const state = { date: null, list: [], vstp: [], fetchedAt: 0, error: null, busy: false, dir: null };
+// Reads the day's file from a stream of gzipped lines; keeps the specials running on the dates given.
+export async function readSchedules(gzStream, dates) {
+  const keep = new Map(), cancels = []; let lines = 0;
+  for await (const text of createInterface({ input: gzStream.pipe(createGunzip()), crlfDelay: Infinity })) {
+    lines++;
+    if (!text.includes('JsonScheduleV1') || !(text.includes('"signalling_id":"0Z') || text.includes('"signalling_id":"1Z') || text.includes('"signalling_id":"5Z') || text.includes('"CIF_stp_indicator":"C"'))) continue;
+    let r; try { r = parseSchedule(JSON.parse(text)); } catch { continue; }
+    if (!r || r.del) continue;
+    for (const d of dates) if (runsOn(r, d)) { if (r.stp === 'C') cancels.push(`${r.uid}|${d}`); else { const k = `${r.uid}|${d}`, old = keep.get(k); if (!old || r.stp < old.stp) keep.set(k, { ...r, date: d }); } }
+  }
+  for (const k of cancels) keep.delete(k);
+  return { lines, list: [...keep.values()].map(({ uid, headcode, atoc, route, date }) => ({ uid, headcode, atoc, route, date })) };
+}
+async function refresh() {
+  const user = secret('NR_FEED_USER'), pass = secret('NR_FEED_PASS'); if (!user || !pass || state.busy) return;
+  state.busy = true;
+  try {
+    const today = dayOf(Date.now()), tomorrow = dayOf(Date.now() + 86400e3);
+    const r = await fetch(URL_FULL, { headers: { authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') }, signal: AbortSignal.timeout(15 * 60e3) });
+    if (!r.ok || !r.body) throw new Error(`Network Rail schedule answered ${r.status}`);
+    const { list, lines } = await readSchedules(Readable.fromWeb(r.body), [today, tomorrow]);
+    if (lines < 1000) throw new Error('The schedule file was empty: is the SCHEDULE feed ticked on the Network Rail account?');
+    Object.assign(state, { date: today, list, fetchedAt: Date.now(), error: null });
+    save();
+  } catch (e) { state.error = e.message; }
+  state.busy = false;
+}
+const save = () => { if (state.dir) try { writeFileSync(path.join(state.dir, 'specials.json'), JSON.stringify({ date: state.date, fetchedAt: state.fetchedAt, list: state.list, vstp: state.vstp })); } catch { /* kept in memory */ } };
+// A message from the VSTP feed: a late-planned special is added for each day it runs; a deletion or cancellation removes it.
+export function addVstp(msg, now = Date.now()) {
+  const r = parseVstp(msg); if (!r) return false;
+  const dates = [dayOf(now - 86400e3), dayOf(now), dayOf(now + 86400e3)].filter((d) => runsOn(r, d)); if (!dates.length) return false;
+  const before = JSON.stringify(state.vstp);
+  state.vstp = state.vstp.filter((x) => x.date >= dayOf(now - 86400e3) && !(x.uid === r.uid && dates.includes(x.date)));
+  if (r.del) state.gone = [...(state.gone || []).filter((k) => k.slice(-10) >= dayOf(now - 86400e3)), ...dates.map((d) => `${r.uid}|${d}`)];
+  else for (const d of dates) state.vstp.push({ uid: r.uid, headcode: r.headcode, atoc: r.atoc, route: r.route, date: d });
+  if (JSON.stringify(state.vstp) !== before || r.del) save();
+  return true;
+}
+let timer = null;
+// Starts (or restarts, after the login changed) the daily fetch. The file comes out overnight: a new day's copy is
+// fetched from 02:30, and a failed fetch is tried again within the hour.
+export function startSchedule(dataDir) {
+  state.dir = dataDir;
+  try { const f = path.join(dataDir, 'specials.json'); if (existsSync(f)) Object.assign(state, JSON.parse(readFileSync(f, 'utf8'))); } catch { /* fetched afresh */ }
+  const due = () => { const now = Date.now(), hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(now)); return state.date !== dayOf(now) ? (hour >= 3 || !state.date || now - state.fetchedAt > 30 * 3600e3) && now - state.fetchedAt > 3600e3 * (state.error ? 0.5 : 0) : false; };
+  const tick = () => { if (due() || (!state.list.length && !state.fetchedAt)) refresh(); };
+  tick(); clearInterval(timer); timer = setInterval(tick, 20 * 60e3);
+}
+export const scheduleStatus = () => ({ date: state.date, specials: state.list.length, latePlans: state.vstp.length, fetchedAt: state.fetchedAt || null, error: state.error, busy: state.busy });
+// Today's specials with real clock times: [{ uid, headcode, operator, route:[{name,lat,lon,t,stop}] }].
+export function specialsToday(now = Date.now()) {
+  const dates = [dayOf(now), dayOf(now - 86400e3)]; // one that set off before midnight is still running
+  const late = state.vstp.filter((r) => dates.includes(r.date)), key = (r) => `${r.uid}|${r.date}`, over = new Set([...late.map(key), ...(state.gone || [])]);
+  return [...state.list.filter((r) => dates.includes(r.date) && !over.has(key(r))), ...late].map((r) => { const base = midnight(r.date); return { uid: r.uid, headcode: r.headcode, operator: OPERATORS[r.atoc] || null, atoc: r.atoc, route: r.route.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, stop: p.stop, t: base + p.m * 60e3 })) }; })
+    .filter((r) => r.route.at(-1).t > now - 30 * 60e3 && r.route[0].t < now + 20 * 3600e3);
+}
+export const _state = state;
