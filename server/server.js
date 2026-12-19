@@ -147,6 +147,7 @@ const server = http.createServer(async (req, res) => {
       if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow' }; why = `follow ${from.name} to ${to.name}`; } }
       if (b.do === 'unfollow') { patch = { follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }; why = 'stop following'; }
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }
+      if (b.do === 'mapLayer') { patch = { mapLayer: String(b.layer) }; why = 'map layer'; }
       if (b.do === 'mapArea') { patch = { mapArea: s.config.mapArea === 'britain' ? 'region' : 'britain' }; why = 'map area'; }
       if (!patch) return json(res, 200, { ok: false, message: 'That station is not one the display knows.' });
       const r = store.update(patch, why);

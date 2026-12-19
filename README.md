@@ -70,6 +70,13 @@ Every screen answers a tap with a sheet of detail in the same style (it closes a
   points, "follow this train"), and a button for region or all of Britain.
 - Follow: any station on the map or in the list; the train's tag offers "stop following".
 - Steam: a tap on a train, on the map or in the list, follows it at once (one with no known route shows its details).
+- Grid: a tap on any smaller panel swaps it into the big place, top left, and the one that was there takes its
+  place; taps inside the big panel open its detail. It goes back to the fuel mix after ten minutes.
+- Maps: drag any map to look around. A "Back to the train" / "Re-centre" button appears, and the map eases back by
+  itself after 30 seconds. The "Map" button (or Claude: "show the satellite map") chooses what maps are drawn over:
+  plain (the display's own), street (OpenStreetMap), terrain (OpenTopoMap) or satellite (Esri World Imagery). Those
+  three fetch map pictures from the internet and are credited on the map; check each provider's terms of use before
+  relying on one.
 Buttons that change settings work only on the display's own screen; on a TV or laptop showing the page they say so.
 Station codes for all of Britain come from github.com/davwheat/uk-railway-stations, matched to NaPTAN positions.
 

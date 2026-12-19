@@ -3,6 +3,7 @@ export const VIEWS = ['grid', 'trains', 'steam', 'follow'];
 export const PANELS = ['mix', 'frequency', 'carbon', 'interconnectors', 'history', 'weather'];
 export const THEMES = ['dark', 'light', 'amber'];
 export const ORIENTATIONS = ['landscape', 'portrait', 'landscape-flipped', 'portrait-flipped'];
+export const MAP_LAYERS = ['plain', 'street', 'terrain', 'satellite'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
 export const DEFAULT_CONFIG = {
@@ -19,6 +20,7 @@ export const DEFAULT_CONFIG = {
   mapArea: 'region',               // the train map: 'region' (about 50 miles around the station) or 'britain'
   panels: { mix: true, frequency: true, carbon: true, interconnectors: true, history: true, weather: true },
   orientation: 'landscape',        // 'landscape' | 'portrait' | 'landscape-flipped' | 'portrait-flipped' (flipped = the other way up)
+  mapLayer: 'plain',               // what the maps are drawn over: 'plain' | 'street' | 'terrain' | 'satellite'
   theme: 'dark',
   accent: null,                    // '#rrggbb' or null for the theme's own
   textSize: 'normal',              // 'normal' | 'large'
@@ -84,6 +86,9 @@ export function mergeConfig(current, patch, customViews = []) {
       case 'followMiles':
         if (!Number.isFinite(v) || v < 1 || v > 300) return bad('The follow map can show between 1 and 300 miles.');
         c.followMiles = Math.round(v * 10) / 10; break;
+      case 'mapLayer':
+        if (!MAP_LAYERS.includes(v)) return bad(`mapLayer must be one of: ${MAP_LAYERS.join(', ')}.`);
+        c.mapLayer = v; break;
       case 'mapArea':
         if (!['region', 'britain'].includes(v)) return bad('mapArea must be "region" or "britain".');
         c.mapArea = v; break;

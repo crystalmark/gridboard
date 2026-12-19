@@ -193,3 +193,8 @@ test('VSTP feed: a late-planned special is added, and a deletion removes it', ()
   assert.ok(addVstp(msg('Delete'), now)); assert.equal(specialsToday(now).length, 0);
   assert.equal(addVstp({ junk: 1 }, now), false);
 });
+
+test('map layer setting', () => {
+  assert.equal(mergeConfig(DEFAULT_CONFIG, { mapLayer: 'terrain' }).config.mapLayer, 'terrain');
+  assert.ok(mergeConfig(DEFAULT_CONFIG, { mapLayer: 'moon' }).error);
+});

@@ -1,6 +1,6 @@
 // The display. Polls the Pi for settings every 10 s and redraws when they change; draws the grid and trains views
 // from /api/*; keeps the last good data on screen when the network drops.
-import { VIEWS, resolveView, trainAt } from './shared.js';
+import { MAP_LAYERS, VIEWS, resolveView, trainAt } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,6 +30,7 @@ function applyConfig() {
   root.dataset.theme = config.theme; root.dataset.size = config.textSize;
   root.style.setProperty('--accent', config.accent || ''); if (!config.accent) root.style.removeProperty('--accent');
   $('message').textContent = config.message;
+  if (Object.values(config.panels).some((v) => v === false)) resetHero(); // with a panel switched off, each stays in its own place
   for (const el of document.querySelectorAll('[data-panel]')) el.hidden = config.panels[el.dataset.panel] === false;
   const g = $('view-grid'), mid = g.querySelector('.col-mid');
   mid.hidden = !['frequency', 'carbon', 'interconnectors'].some((p) => config.panels[p] !== false);
@@ -172,6 +173,79 @@ async function loadTrains() {
 
 // The map: every station as a faint dot (which draws Britain's railway by itself), every train a bright one.
 let backdrop = null, rail = null, picked = null;
+// Dragging a map: how far each has been pulled from where it would sit, in degrees. It eases back after a pause.
+const pan = {}, panBack = {};
+const shifted = (id, mid) => (pan[id] ? { lat: mid.lat + pan[id].dlat, lon: mid.lon + pan[id].dlon } : mid);
+const redraw = { map: () => drawMap(), fmap: () => drawFollow(), smap: () => drawSteam() };
+let redrawDue = null, lastDrag = 0;
+const redrawSoon = (id) => { (redrawDue ||= new Set()).add(id); requestAnimationFrame(() => { const ids = redrawDue; redrawDue = null; ids?.forEach((i) => redraw[i]()); }); };
+function recentre(id) {
+  clearTimeout(panBack[id]); const from = pan[id]; if (!from) return;
+  const t0 = performance.now(), step = (now) => { const f = Math.min(1, (now - t0) / 500), e = 1 - (1 - f) ** 3; if (f >= 1) delete pan[id]; else pan[id] = { dlat: from.dlat * (1 - e), dlon: from.dlon * (1 - e) }; redraw[id](); mapTools(id); if (f < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+// The two buttons on every map: what it is drawn over, and (once dragged) back to where it was.
+function mapTools(id) {
+  const box = $(id).parentElement; let el = box.querySelector('.map-tools');
+  if (!el) {
+    el = document.createElement('div'); el.className = 'map-tools'; el.innerHTML = '<button class="back" hidden></button><button class="layers">Map</button><em class="map-credit"></em>'; box.append(el);
+    el.querySelector('.back').addEventListener('click', () => recentre(id));
+    el.querySelector('.layers').addEventListener('click', () => openSheet(`<h1>Map</h1><p class="dim">What the maps are drawn over. Street, terrain and satellite come from the internet.</p><div class="sheet-actions">${MAP_LAYERS.map((l) => actBtn(l[0].toUpperCase() + l.slice(1), { do: 'mapLayer', layer: l }, config.mapLayer === l ? 'main' : '')).join('')}</div>`));
+  }
+  const back = el.querySelector('.back'); back.hidden = !pan[id]; back.textContent = id === 'fmap' ? 'Back to the train' : 'Re-centre';
+  el.querySelector('.map-credit').textContent = TILES[config.mapLayer]?.credit || '';
+}
+for (const id of ['map', 'fmap', 'smap']) {
+  const cv = $(id); let start = null; cv.style.touchAction = 'none';
+  cv.addEventListener('pointerdown', (e) => { if (where[id]) { start = { x: e.clientX, y: e.clientY, from: pan[id] || { dlat: 0, dlon: 0 }, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch { /* fine without */ } } });
+  cv.addEventListener('pointermove', (e) => {
+    if (!start) return; const dx = e.clientX - start.x, dy = e.clientY - start.y, m = where[id];
+    if (!start.moved && Math.hypot(dx, dy) < 10) return; // a tap that wobbled, not a drag
+    start.moved = true; clearTimeout(panBack[id]);
+    pan[id] = { dlat: start.from.dlat + dy / m.ky, dlon: start.from.dlon - dx / m.kx }; redrawSoon(id);
+  });
+  const end = () => {
+    if (start?.moved) { // let go: stay put for half a minute, then go back to the trains
+      lastDrag = Date.now(); panBack[id] = setTimeout(() => recentre(id), 30_000); mapTools(id);
+      override = { view: shown, until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) };
+    }
+    start = null;
+  };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+}
+// Street, terrain and satellite pictures, fetched as the standard square map tiles and laid under the display's own
+// drawing: each tile is placed by its corners, so the trains and stations sit in the right place on it.
+const TILES = {
+  street: { url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`, max: 18, credit: '© OpenStreetMap contributors' },
+  terrain: { url: (z, x, y) => `https://${'abc'[(x + y) % 3]}.tile.opentopomap.org/${z}/${x}/${y}.png`, max: 16, credit: '© OpenStreetMap contributors, SRTM · © OpenTopoMap (CC-BY-SA)' },
+  satellite: { url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, max: 17, credit: 'Imagery © Esri, Maxar, Earthstar Geographics' },
+};
+const tileCache = new Map();
+function tile(url, id) {
+  let t = tileCache.get(url);
+  if (!t) {
+    t = new Image(); t.onload = () => { t.ready = true; redrawSoon(id); }; t.onerror = () => { t.failed = Date.now(); }; t.src = url; tileCache.set(url, t);
+    if (tileCache.size > 350) tileCache.delete(tileCache.keys().next().value);
+  } else if (t.failed && Date.now() - t.failed > 60_000) { tileCache.delete(url); }
+  return t.ready ? t : null;
+}
+function drawTiles(c, cv, mid, kx, ky, w, h) {
+  mapTools(cv.id);
+  const layer = TILES[config.mapLayer]; if (!layer) return false;
+  let z = Math.max(4, Math.min(layer.max, Math.round(Math.log2((360 * kx) / 256))));
+  const lonW = mid.lon - w / 2 / kx, lonE = mid.lon + w / 2 / kx, latN = Math.min(85, mid.lat + h / 2 / ky), latS = Math.max(-85, mid.lat - h / 2 / ky);
+  const tx = (lon, n) => ((lon + 180) / 360) * n, ty = (lat, n) => ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n;
+  const latOf = (y, n) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+  while (z > 4 && (tx(lonE, 2 ** z) - tx(lonW, 2 ** z) + 1) * (ty(latS, 2 ** z) - ty(latN, 2 ** z) + 1) > 60) z--;
+  const n = 2 ** z, X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
+  for (let x = Math.floor(tx(lonW, n)); x <= Math.floor(tx(lonE, n)); x++) for (let y = Math.max(0, Math.floor(ty(latN, n))); y <= Math.min(n - 1, Math.floor(ty(latS, n))); y++) {
+    const img = tile(layer.url(z, ((x % n) + n) % n, y), cv.id); if (!img) continue;
+    const x0 = X((x / n) * 360 - 180), x1 = X(((x + 1) / n) * 360 - 180), y0 = Y(latOf(y, n)), y1 = Y(latOf(y + 1, n));
+    c.drawImage(img, x0, y0, x1 - x0 + 0.5, y1 - y0 + 0.5);
+  }
+  c.fillStyle = css('--bg'); c.globalAlpha = config.theme === 'light' ? 0.25 : 0.45; c.fillRect(0, 0, w, h); c.globalAlpha = 1; // dimmed, so the trains stand out
+  return true;
+}
 const where = {}; // for each map, how places turn into points on the screen: used to work out what a finger landed on
 const DOT = ['#3ddc84', '#ffb648', '#ff5d5d', '#b18cff', '#ff5d5d', '#ffc928']; // the last is a steam or special train
 function drawMap() {
@@ -181,13 +255,14 @@ function drawMap() {
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const u = w / 432; // one unit is one pixel on the Pi's screen
   const britain = config.mapArea === 'britain';
-  const mid = britain ? { lat: 54.6, lon: -3.2 } : rail.centre, halfKm = britain ? 560 : 85; // half the height shown
+  const mid = shifted('map', britain ? { lat: 54.6, lon: -3.2 } : rail.centre), halfKm = britain ? 560 : 85; // half the height shown
   const k = h / 2 / halfKm, kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k;
   const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
   const inside = (x, y) => x > -5 && x < w + 5 && y > -5 && y < h + 5;
-  where.map = { X, Y, lat: (y) => mid.lat - (y - h / 2) / ky, lon: (x) => mid.lon + (x - w / 2) / kx };
+  where.map = { X, Y, kx, ky };
+  const layered = drawTiles(c, cv, mid, kx, ky, w, h);
   $('map-area').textContent = britain ? 'Zoom to region' : 'Show all Britain';
-  c.strokeStyle = css('--line'); c.lineWidth = (britain ? 0.8 : 1.6) * u; c.lineJoin = 'round'; strokeLines(c, tracksNear(mid.lat, mid.lon, britain ? 700 : 150), X, Y);
+  c.strokeStyle = css('--line'); c.lineWidth = (britain ? 0.8 : 1.6) * u; c.lineJoin = 'round'; if (!layered) strokeLines(c, tracksNear(mid.lat, mid.lon, britain ? 700 : 150), X, Y);
   c.fillStyle = css('--dim'); c.globalAlpha = britain ? 0.4 : 0.55;
   const sr = (britain ? 0.8 : 1.6) * u;
   for (const [lat, lon] of backdrop.stations) { const x = X(lon), y = Y(lat); if (inside(x, y)) { c.beginPath(); c.arc(x, y, sr, 0, 7); c.fill(); } }
@@ -305,10 +380,12 @@ function drawFollow() {
   if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const miles = milesNow(), u = h / 630, halfKm = (miles * 1.609) / 2, k = h / 2 / halfKm, kx = 111 * Math.cos((p.lat * Math.PI) / 180) * k, ky = 111 * k;
-  const X = (lon) => w / 2 + (lon - p.lon) * kx, Y = (lat) => h / 2 - (lat - p.lat) * ky;
-  where.fmap = { X, Y, extra: t.calls };
+  const cen = shifted('fmap', p), X = (lon) => w / 2 + (lon - cen.lon) * kx, Y = (lat) => h / 2 - (lat - cen.lat) * ky, tx = X(p.lon), ty = Y(p.lat); // tx, ty: where the train is drawn
+  where.fmap = { X, Y, kx, ky, extra: t.calls };
+  $('f-tag').style.left = `${tx}px`; $('f-tag').style.top = `${ty}px`;
+  const layered = drawTiles(c, cv, cen, kx, ky, w, h);
   c.lineJoin = c.lineCap = 'round';
-  c.strokeStyle = css('--line'); c.lineWidth = 2.5 * u; strokeLines(c, tracksNear(p.lat, p.lon, halfKm < 15 ? 40 : halfKm < 50 ? 120 : halfKm < 120 ? 300 : 700), X, Y); // every line nearby
+  c.strokeStyle = css('--line'); c.lineWidth = 2.5 * u; if (!layered) strokeLines(c, tracksNear(cen.lat, cen.lon, halfKm < 15 ? 40 : halfKm < 50 ? 120 : halfKm < 120 ? 300 : 700), X, Y); // every line nearby
   $('f-miles').textContent = `${miles} miles`;
   const route = t.calls.flatMap((s) => [s.lat, s.lon]);
   c.strokeStyle = t.special ? css('--steam') : css('--dim'); c.globalAlpha = 0.55; c.lineWidth = 7 * u; strokeLines(c, [route], X, Y); // this train's journey (a steam train's whole route in gold)
@@ -332,7 +409,7 @@ function drawFollow() {
   // Names go on after the dots: the next stop first, then the other stops, then other stations from the middle
   // outwards. One that would sit on another name, the train's tag, the heading or the buttons is left off.
   const headH = $('f-head').offsetHeight;
-  const taken = [{ x: w / 2 - 45 * u, y: h / 2 - 30 * u, tw: 330 * u, th: 60 * u }, { x: w - 90 * u, y: h / 2 - 110 * u, tw: 90 * u, th: 220 * u }];
+  const taken = [{ x: tx - 45 * u, y: ty - 30 * u, tw: 330 * u, th: 60 * u }, { x: w - 90 * u, y: h / 2 - 110 * u, tw: 90 * u, th: 220 * u }];
   for (const l of labels.sort((a, b) => a.rank - b.rank)) {
     const size = (l.small ? 13 : 17) * u, th = size * 1.45; c.font = `${l.small ? 500 : 600} ${size}px system-ui, sans-serif`;
     const tw = c.measureText(l.name).width + 8 * u;
@@ -342,11 +419,11 @@ function drawFollow() {
     c.fillStyle = l.small ? css('--dim') : css('--text'); c.fillText(l.name, l.x + 4 * u, l.y + th / 2);
   }
   // The train: a short bright bar lying along its direction of travel, with a glow and a ring like the map's late trains.
-  c.save(); c.translate(w / 2, h / 2); c.rotate((((p.bearing ?? 90) - 90) * Math.PI) / 180);
+  c.save(); c.translate(tx, ty); c.rotate((((p.bearing ?? 90) - 90) * Math.PI) / 180);
   const colour = t.lateMin >= 15 ? '#ff5d5d' : t.lateMin >= 5 ? '#ffb648' : '#3ddc84';
   c.shadowColor = colour; c.shadowBlur = 22 * u; c.fillStyle = '#f4f7fb'; c.beginPath(); c.roundRect(-26 * u, -7 * u, 52 * u, 14 * u, 7 * u); c.fill();
   c.shadowBlur = 0; c.fillStyle = colour; c.beginPath(); c.roundRect(12 * u, -7 * u, 14 * u, 14 * u, 7 * u); c.fill(); c.restore();
-  c.strokeStyle = colour; c.globalAlpha = 0.4; c.lineWidth = 2 * u; c.beginPath(); c.arc(w / 2, h / 2, 40 * u, 0, 7); c.stroke(); c.globalAlpha = 1;
+  c.strokeStyle = colour; c.globalAlpha = 0.4; c.lineWidth = 2 * u; c.beginPath(); c.arc(tx, ty, 40 * u, 0, 7); c.stroke(); c.globalAlpha = 1;
 }
 
 
@@ -363,7 +440,7 @@ function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (
 async function act(what) {
   let r; try { r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = null; }
   if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'This can be changed on the display\'s own screen, or by asking Claude.')}</p>`); return; }
-  closeSheet(); if (what.do !== 'mapArea') override = null; pollConfig();
+  closeSheet(); if (what.do !== 'mapArea' && what.do !== 'mapLayer') override = null; pollConfig();
 }
 $('sheet-x').addEventListener('click', closeSheet);
 $('sheet').addEventListener('click', (e) => {
@@ -402,7 +479,7 @@ function nearest(m, list, x, y, reach) {
   return best?.it;
 }
 for (const id of ['map', 'fmap', 'smap']) $(id).addEventListener('click', (e) => {
-  const m = where[id]; if (!m || !backdrop) return;
+  const m = where[id]; if (!m || !backdrop || Date.now() - lastDrag < 400) return;
   const box = e.currentTarget.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, reach = Math.max(22, box.height / 22);
   if (id === 'smap' && steam) { const c = nearest(m, steam.charters.filter((c) => c.state !== 'unseen').map((c) => [c.lat, c.lon, c]), x, y, reach * 1.3); if (c) return tapCharter(c[2]); }
   if (id === 'map' && rail) { const t = nearest(m, rail.trains, x, y, reach); if (t) return openTrain(t[0], t[1]); }
@@ -459,10 +536,32 @@ $('history').addEventListener('click', (e) => {
   openSheet(`<h1>At ${clockFmt.format(new Date(p.t))}</h1><p><span class="big">${gw(total)}</span> GW being made</p>
     <div class="sheet-rows two">${parts.map(([k, v]) => `<div><span style="color:${css('--' + k) || 'inherit'}">${esc(label(k))}</span><span>${gw(v)} GW · ${((v / total) * 100).toFixed(0)}%</span></div>`).join('')}</div>`);
 });
-document.querySelector('[data-panel=frequency]').addEventListener('click', () => openSheet(`<h1>Grid frequency</h1><p><span class="big">${esc($('hz').textContent)}</span> Hz ${esc($('hz-note').textContent)}</p>
-  <p>The whole grid hums at 50 Hz. When more power is being used than made it sags a little; when more is being made it rises. The control room keeps it between 49.8 and 50.2.</p>`));
-document.querySelector('[data-panel=carbon]').addEventListener('click', () => openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> g CO₂ per kWh across Britain · <b>${esc($('ci-reg').textContent)}</b> in ${esc($('ci-reg-name').textContent)}</p>
-  <p>How much carbon dioxide is given off for each unit of electricity used right now. Windy, sunny hours are low; still, dark evenings on gas are high.</p>`));
+const freqSheet = () => openSheet(`<h1>Grid frequency</h1><p><span class="big">${esc($('hz').textContent)}</span> Hz ${esc($('hz-note').textContent)}</p>
+  <p>The whole grid hums at 50 Hz. When more power is being used than made it sags a little; when more is being made it rises. The control room keeps it between 49.8 and 50.2.</p>`);
+const carbonSheet = () => openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> g CO₂ per kWh across Britain · <b>${esc($('ci-reg').textContent)}</b> in ${esc($('ci-reg-name').textContent)}</p>
+  <p>How much carbon dioxide is given off for each unit of electricity used right now. Windy, sunny hours are low; still, dark evenings on gas are high.</p>`);
+
+// The big panel. A tap on any other panel swaps it into the big place (top left) and the one that was there takes
+// its place; a tap inside the big panel opens its detail as before. It goes back to the fuel mix after ten minutes.
+const heroCard = () => document.querySelector('#view-grid .col-mix .card');
+const kindOf = (card) => (card.querySelector('#mix') ? 'mix' : card.querySelector('#hz') ? 'frequency' : card.querySelector('#ci-nat') ? 'carbon' : card.querySelector('#links') ? 'interconnectors' : 'history');
+let heroTimer = null;
+function makeHero(card) {
+  const hero = heroCard(); if (card === hero) return;
+  const hold = document.createDocumentFragment(); while (hero.firstChild) hold.append(hero.firstChild);
+  while (card.firstChild) hero.append(card.firstChild); card.append(hold);
+  $('view-grid').dataset.hero = kindOf(hero);
+  clearTimeout(heroTimer); if (kindOf(hero) !== 'mix') heroTimer = setTimeout(resetHero, 10 * 60e3);
+  override = { view: 'grid', until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) };
+}
+function resetHero() { const home = [...document.querySelectorAll('#view-grid .card')].find((c) => kindOf(c) === 'mix'); if (home) makeHero(home); }
+$('view-grid').addEventListener('click', (e) => {
+  const card = e.target.closest('#view-grid .card'); if (!card) return;
+  const allShown = Object.values(config.panels).every((v) => v !== false) || !['mix', 'frequency', 'carbon', 'interconnectors', 'history'].some((p) => config.panels[p] === false);
+  if (card !== heroCard() && allShown) { e.stopPropagation(); makeHero(card); return; }
+  if (e.target.closest('#mix, #links, #history')) return; // those answer for themselves
+  const kind = kindOf(card); if (kind === 'frequency') freqSheet(); else if (kind === 'carbon') carbonSheet();
+}, true);
 
 // Steam finder -------------------------------------------------------------------------------------------------------
 let steam = null;
@@ -494,11 +593,12 @@ function drawSteam() {
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
   if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
-  const u = Math.min(w, h) / 600, mid = { lat: 54.4, lon: -3.0 }, k = Math.min(h / 1040, w / 700), kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k; // all of Britain
+  const u = Math.min(w, h) / 600, mid = shifted('smap', { lat: 54.4, lon: -3.0 }), k = Math.min(h / 1040, w / 700), kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k; // all of Britain
   const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
-  where.smap = { X, Y };
+  where.smap = { X, Y, kx, ky };
+  const layered = drawTiles(c, cv, mid, kx, ky, w, h);
   c.lineJoin = c.lineCap = 'round';
-  c.strokeStyle = css('--line'); c.lineWidth = 0.8 * u; strokeLines(c, tracksNear(mid.lat, mid.lon, 800), X, Y);
+  c.strokeStyle = css('--line'); c.lineWidth = 0.8 * u; if (!layered) strokeLines(c, tracksNear(mid.lat, mid.lon, 800), X, Y);
   c.fillStyle = css('--dim'); c.globalAlpha = 0.4;
   for (const [lat, lon] of backdrop?.stations || []) { c.beginPath(); c.arc(X(lon), Y(lat), 0.9 * u, 0, 7); c.fill(); }
   c.globalAlpha = 1;

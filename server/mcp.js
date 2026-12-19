@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { execFile } from 'node:child_process';
-import { VIEWS, PANELS, THEMES, DAYS, ORIENTATIONS, londonNow, resolveView } from '../public/shared.js';
+import { VIEWS, PANELS, THEMES, DAYS, ORIENTATIONS, MAP_LAYERS, londonNow, resolveView } from '../public/shared.js';
 import { findStation, STATIONS } from './stations.js';
 import { gridSnapshot, frequency } from './sources.js';
 import { departures } from './trains.js';
@@ -151,9 +151,9 @@ export function createMcp({ store, device }) {
     { panels: z.record(z.string(), z.boolean()) },
     async ({ panels }) => done(store.update({ panels }, 'panels'), 'The grid view panels are updated.'));
 
-  tool('set_appearance', `Change how the display looks: theme (${THEMES.join(', ')}), accent colour (#rrggbb, or "" for the theme's own), text_size (normal or large), the line of text along the bottom (message; "" removes it), and which way up the screen is (orientation: landscape or portrait; the -flipped versions are the same shape the other way up, for when the picture is upside down).`,
-    { orientation: z.enum(ORIENTATIONS).optional(), theme: z.enum(THEMES).optional(), accent: z.string().optional(), text_size: z.enum(['normal', 'large']).optional(), message: z.string().optional() },
-    async ({ orientation, theme, accent, text_size, message }) => done(store.update({ ...(orientation ? { orientation } : {}), ...(theme ? { theme } : {}), ...(accent !== undefined ? { accent: accent || null } : {}), ...(text_size ? { textSize: text_size } : {}), ...(message !== undefined ? { message } : {}) }, 'appearance'), 'The appearance is updated.'));
+  tool('set_appearance', `Change how the display looks: theme (${THEMES.join(', ')}), accent colour (#rrggbb, or "" for the theme's own), text_size (normal or large), the line of text along the bottom (message; "" removes it), what the train maps are drawn over (map_layer: plain is the display's own dark map; street, terrain and satellite fetch map pictures from the internet), and which way up the screen is (orientation: landscape or portrait; the -flipped versions are the same shape the other way up, for when the picture is upside down).`,
+    { map_layer: z.enum(MAP_LAYERS).optional(), orientation: z.enum(ORIENTATIONS).optional(), theme: z.enum(THEMES).optional(), accent: z.string().optional(), text_size: z.enum(['normal', 'large']).optional(), message: z.string().optional() },
+    async ({ map_layer, orientation, theme, accent, text_size, message }) => done(store.update({ ...(map_layer ? { mapLayer: map_layer } : {}), ...(orientation ? { orientation } : {}), ...(theme ? { theme } : {}), ...(accent !== undefined ? { accent: accent || null } : {}), ...(text_size ? { textSize: text_size } : {}), ...(message !== undefined ? { message } : {}) }, 'appearance'), 'The appearance is updated.'));
 
   tool('set_location', 'Set where the display lives: the first half of the postcode (for the local carbon-intensity figure) and/or the place for the weather line (name with latitude and longitude).',
     { postcode: z.string().optional(), place_name: z.string().optional(), lat: z.number().optional(), lon: z.number().optional() },

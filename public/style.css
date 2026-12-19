@@ -257,3 +257,26 @@ b { font-variant-numeric:tabular-nums; }
 .map-btn { position:absolute; right:.6rem; top:.6rem; font:600 .9rem system-ui, sans-serif; color:var(--text); background:color-mix(in srgb, var(--card) 90%, transparent); border:.1rem solid var(--line); border-radius:.6rem; padding:.55rem .9rem; z-index:1; }
 .fuel, .link, .flap, .f-call, #stn, #history, #f-tag, [data-panel=frequency], [data-panel=carbon] { cursor:pointer; }
 .fuel:active, .link:active, .flap:active, .f-call:active { opacity:.6; }
+
+/* Map tools: layers, re-centre, and the credit for a fetched map picture. */
+.map-tools { position:absolute; right:.6rem; bottom:.6rem; display:flex; align-items:center; gap:.5rem; z-index:1; }
+.map-tools button { font:600 .95rem system-ui, sans-serif; color:var(--text); background:color-mix(in srgb, var(--card) 90%, transparent); border:.1rem solid var(--line); border-radius:.6rem; padding:.6rem 1rem; min-height:2.8rem; }
+.map-tools .back { background:var(--accent); border-color:var(--accent); color:var(--bg); }
+.map-credit { order:-1; font-style:normal; font-size:.62rem; color:var(--text); background:color-mix(in srgb, var(--bg) 70%, transparent); padding:.1rem .4rem; border-radius:.2rem; }
+.map-credit:empty { display:none; }
+#map, #fmap, #smap { cursor:grab; }
+
+/* Grid: whichever panel sits in the big place is drawn large; the fuel mix, when it is moved out, is drawn compact. */
+#view-grid .card { cursor:pointer; }
+.col-mix .freq b { font-size:6.4rem; } .col-mix .freq span { font-size:1.8rem; } .col-mix .freq em { font-size:1.5rem; margin:.4rem 0 .8rem; }
+.col-mix #hz-scale { height:3.4rem; margin-bottom:.6rem; }
+.col-mix .carbon { grid-template-columns:1fr; align-content:space-evenly; } .col-mix .carbon b { font-size:6rem; } .col-mix .carbon span { font-size:1.1rem; }
+.col-mix .carbon small { font-size:1.5rem; } .col-mix .chip { font-size:1.1rem; }
+.col-mix .links { grid-template-columns:1fr; } .col-mix .link { font-size:1.6rem; } .col-mix .link small { font-size:1.05rem; }
+.col-mix .axis { font-size:.95rem; }
+.col-mid .demand, .col-hist .demand { margin-bottom:.2rem; } .col-mid .demand b, .col-hist .demand b { font-size:2.2rem; } .col-mid .demand span, .col-hist .demand span { font-size:.95rem; }
+.col-mid .mix, .col-hist .mix { display:grid; grid-template-columns:repeat(auto-fill, minmax(11.5rem, 1fr)); gap:.15rem 1rem; align-content:space-evenly; }
+.col-mid .fuel, .col-hist .fuel { font-size:.85rem; grid-template-columns:5rem 1fr 2.3rem 2rem; gap:.3rem; white-space:nowrap; }
+.col-mid .fuel span, .col-hist .fuel span { overflow:hidden; text-overflow:ellipsis; }
+.col-mid .fuel .bar, .col-hist .fuel .bar { height:.6rem; } .col-mid .fuel small, .col-hist .fuel small { font-size:.75rem; }
+.col-mid h2:has(+ .demand), .col-hist h2:has(+ .demand) { display:none; }
