@@ -457,14 +457,14 @@ function drawFollow() {
     const x = X(lon), y = Y(lat); if (x < 0 || x > w || y < 0 || y > h) continue;
     c.beginPath(); c.arc(x, y, (far ? 2 : 3.5) * u, 0, 7); c.fill();
     const key = norm(name); if (stops.has(key) || seen.has(key)) continue; seen.add(key);
-    labels.push({ x: x + 8 * u, y: y - 10 * u, name, small: true, rank: 1000 + Math.hypot(x - w / 2, y - h / 2) });
+    labels.push({ px: x, py: y, x: x + 8 * u, y: y - 10 * u, name, small: true, rank: 1000 + Math.hypot(x - w / 2, y - h / 2) });
   }
   c.globalAlpha = 1; c.textBaseline = 'middle';
   t.calls.forEach((s, i) => {
     const x = X(s.lon), y = Y(s.lat); if (x < -50 || x > w + 50 || y < 0 || y > h) return;
     c.fillStyle = css('--card'); c.strokeStyle = i < p.next ? css('--good') : i === p.next ? css('--warn') : css('--text'); c.lineWidth = 3 * u;
     c.beginPath(); c.arc(x, y, (far ? 5 : 7) * (s.stop === false ? 0.6 : 1) * u, 0, 7); c.fill(); c.stroke();
-    labels.push({ x: x + 12 * u, y: y + 8 * u, name: s.name, small: s.stop === false && i !== p.next, rank: (s.stop === false ? 100 : 0) + i === p.next ? 0 : Math.abs(i - p.next) });
+    labels.push({ px: x, py: y, x: x + 12 * u, y: y + 8 * u, name: s.name, small: s.stop === false && i !== p.next, rank: i === p.next ? 0 : (s.stop === false ? 100 : 0) + Math.abs(i - p.next) });
   });
   // Names go on after the dots: the next stop first, then the other stops, then other stations from the middle
   // outwards. One that would sit on another name, the train's tag, the heading or the buttons is left off.
@@ -473,7 +473,14 @@ function drawFollow() {
   for (const l of labels.sort((a, b) => a.rank - b.rank)) {
     const size = (l.small ? 13 : 17) * u, th = size * 1.45; c.font = `${l.small ? 500 : 600} ${size}px system-ui, sans-serif`;
     const tw = c.measureText(l.name).width + 8 * u;
-    if (l.y < headH || l.x + tw > w || l.y + th > h || taken.some((q) => l.x < q.x + q.tw && q.x < l.x + tw && l.y < q.y + (q.th || th) && q.y < l.y + th)) continue;
+    const clear = (x, y) => !(y < headH || x < 0 || x + tw > w || y + th > h || taken.some((q) => x < q.x + q.tw && q.x < x + tw && y < q.y + (q.th || th) && q.y < y + th));
+    // A name is tried all round its dot before it is given up on: its usual place, then right, left, below and
+    // above; one of this train's own stops also further below and above, clear of the train's tag.
+    const g = (l.small ? 8 : 12) * u, far = 36 * u;
+    const spots = [[l.x, l.y], [l.px + g, l.py - th / 2], [l.px + g, l.py + 8 * u], [l.px + g, l.py - th - 8 * u], [l.px - tw - g, l.py - th / 2], [l.px - tw - g, l.py + 8 * u], [l.px - tw - g, l.py - th - 8 * u], [l.px - tw / 2, l.py + g], [l.px - tw / 2, l.py - th - g],
+      ...(l.small ? [] : [[l.px - tw / 2, l.py + far], [l.px - tw / 2, l.py - th - far]])];
+    const spot = spots.find(([x, y]) => clear(x, y)); if (!spot) continue;
+    [l.x, l.y] = spot;
     taken.push({ ...l, tw, th });
     c.fillStyle = css('--bg'); c.globalAlpha = 0.7; c.fillRect(l.x, l.y, tw, th); c.globalAlpha = 1;
     c.fillStyle = l.small ? css('--dim') : css('--text'); c.fillText(l.name, l.x + 4 * u, l.y + th / 2);
