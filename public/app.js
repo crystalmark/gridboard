@@ -745,7 +745,21 @@ function drawSteam() {
     c.fillStyle = wait ? css('--dim') : css('--text'); c.fillText(label, lx + 4 * u, ly + 9 * u);
   }
   c.font = `600 ${13 * u}px system-ui, sans-serif`; c.fillStyle = css('--accent'); c.fillText(steam.site.name, sx + 8 * u, sy + 12 * u);
+  placed.push({ x: sx + 4 * u, y: sy + 3 * u, tw: c.measureText(steam.site.name).width + 8 * u });
+  // The main stations are named to give the map its bearings, wherever a train's label or the chosen place leaves room.
+  c.font = `500 ${11 * u}px system-ui, sans-serif`;
+  for (const l of backdrop?.labels || []) {
+    const name = l.name.replace(/ (Piccadilly|New Street|Kings Cross|Central|Temple Meads|Lime Street|St Davids)$/, '');
+    if (!STEAM_NAMED.has(name) || norm(l.name) === norm(steam.site.name)) continue;
+    const x = X(l.lon), y = Y(l.lat), tw = c.measureText(name).width + 6 * u, lx = x + 5 * u, ly = y - 8 * u;
+    if (x < 0 || y < 14 * u || lx + tw > w || y > h - 10 * u || placed.some((q) => Math.abs(q.y - ly) < 17 * u && lx < q.x + q.tw && q.x < lx + tw)) continue;
+    placed.push({ x: lx, y: ly, tw });
+    c.fillStyle = css('--dim'); c.globalAlpha = 0.9; c.beginPath(); c.arc(x, y, 2 * u, 0, 7); c.fill();
+    c.fillStyle = css('--bg'); c.globalAlpha = 0.6; c.fillRect(lx, ly, tw, 16 * u); c.globalAlpha = 1;
+    c.fillStyle = css('--dim'); c.fillText(name, lx + 3 * u, ly + 8 * u);
+  }
 }
+const STEAM_NAMED = new Set(['London', 'Edinburgh', 'Glasgow', 'Manchester', 'Birmingham', 'Cardiff', 'Newcastle', 'Bristol', 'Inverness', 'Aberdeen', 'Norwich', 'Plymouth', 'Carlisle', 'Leeds', 'York', 'Liverpool', 'Sheffield', 'Exeter', 'Southampton', 'Preston', 'Crewe', 'Fort William', 'Holyhead', 'Penzance', 'Perth', 'Dundee', 'Nottingham', 'Oxford', 'Cambridge', 'Brighton', 'Swansea', 'Shrewsbury', 'Lancaster', 'Scarborough', 'Hull', 'Lincoln', 'Peterborough', 'Doncaster', 'Skipton']);
 
 // Power map ----------------------------------------------------------------------------------------------------------
 // Every power station and wind farm sized by what it is putting out, the cables abroad, each region shaded by how
