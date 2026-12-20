@@ -79,6 +79,19 @@
     <div id="ticker" hidden><b></b><span></span></div>
   </section>
 
+  <section id="view-power" class="view" hidden>
+    <div class="t-map card">
+      <canvas id="pmap"></canvas>
+      <canvas id="psky"></canvas>
+      <div class="p-key"><span><i class="sq" style="background:var(--gas)"></i>Gas</span><span><i class="sq" style="background:var(--nuclear)"></i>Nuclear</span><span><i class="sq" style="background:var(--biomass)"></i>Biomass</span><span><i class="sq" style="background:var(--hydro)"></i>Hydro</span><span><i class="sq" style="background:var(--storage)"></i>Pumped</span><span><i class="sq" style="background:var(--other)"></i>Battery</span><span><i class="dot" style="background:var(--wind)"></i>Wind</span><span><i class="ring"></i>Curtailed</span></div>
+      <div id="p-zoom" class="zoom"><button id="p-in" aria-label="Zoom in">+</button><button id="p-out" aria-label="Zoom out">−</button></div>
+    </div>
+    <div class="t-side">
+      <div class="card"><h2>Power map</h2><div id="p-summary"></div></div>
+      <div class="card grow"><h2>Largest now</h2><div id="p-list"></div></div>
+    </div>
+  </section>
+
   <section id="view-steam" class="view" hidden>
     <div class="t-map card">
       <canvas id="smap"></canvas>

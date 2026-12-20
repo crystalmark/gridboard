@@ -10,6 +10,7 @@ import { gridSnapshot, frequency } from './sources.js';
 import { departures } from './trains.js';
 import { followSnapshot } from './follow.js';
 import { steamSnapshot } from './charters.js';
+import { powerSnapshot } from './power.js';
 import { placeOf } from './national.js';
 import { trainAt } from '../public/shared.js';
 
@@ -66,7 +67,7 @@ export function createMcp({ store, device }) {
     return text({ settings: s.config, views: viewNames(), customViews: store.customInfo(), lastChange: { at: s.updatedAt, what: s.what || null }, canUndo: s.history.length > 0, screen: device.status(s.version), ukTimeNow: londonNow().hhmm });
   }, { readOnlyHint: true });
 
-  tool('set_view', 'Choose what the screen shows when no schedule rule applies: "grid", "trains", a custom view by name, or "auto" to take turns. With "auto", rotate_seconds sets how long each stays up and rotate_views which views take turns.',
+  tool('set_view', 'Choose what the screen shows when no schedule rule applies: "grid", "power" (the power station map), "trains", "steam", a custom view by name, or "auto" to take turns. With "auto", rotate_seconds sets how long each stays up and rotate_views which views take turns.',
     { view: z.string(), rotate_seconds: z.number().optional(), rotate_views: z.array(z.string()).optional() },
     async ({ view, rotate_seconds, rotate_views }) => done(store.update({ view, ...(rotate_seconds ? { rotateSeconds: rotate_seconds } : {}), ...(rotate_views ? { rotateViews: rotate_views } : {}) }, `view → ${view}`), `The default view is now "${view}".`));
 
@@ -113,6 +114,11 @@ export function createMcp({ store, device }) {
     { miles: z.number() },
     async ({ miles }) => done(store.update({ followMiles: miles }, 'follow map zoom'), `The follow map now shows ${miles} miles from top to bottom.`));
   const steamNote = (snap) => (snap.sample ? ' (These are SAMPLE charters: the Network Rail login is not installed yet.)' : ` (Live: routes from today's Network Rail schedule${snap.schedule?.error ? ', which could not be fetched: ' + snap.schedule.error : ''}; positions are worked out from the timetable and the last reported delay.)`);
+  tool('power_stations', 'The power map: what the largest power stations and wind farms are putting out now, which wind farms have been told to turn down (curtailed), the cables abroad, and the carbon intensity of each region. Station figures are planned output adjusted for control room instructions, not metered. Show the map with set_view "power".', {},
+    async () => {
+      const p = await powerSnapshot(), on = p.plants.filter((x) => x.mw > 0).sort((a, b) => b.mw - a.mw);
+      return text({ generating: on.length, largest: on.slice(0, 25).map((x) => ({ name: x.name, fuel: x.fuel, mw: x.mw, capacityMw: x.cap })), curtailedWind: p.plants.filter((x) => x.fuel === 'wind' && x.cut >= 20).map((x) => ({ name: x.name, mw: x.mw, curtailedMw: x.cut })), cables: p.cables.map((c) => ({ name: c.name, country: c.country, mw: c.mw })), regions: p.regions.map((r) => ({ name: r.name, gCO2perKWh: r.intensity ?? null, index: r.index ?? null })), unavailable: p.stale });
+    }, { readOnlyHint: true });
   tool('steam_trains', 'The steam finder: list the steam and special charter trains running now or soon, how far each is from the chosen place, and when it will pass. Each is marked steam (tagged by the owner), likely steam (an operator that mostly runs steam), or special (a charter that may be diesel): the rail data says a train is a charter, never what is pulling it.', {},
     async () => {
       const snap = steamSnapshot(store.get().config), hm = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });

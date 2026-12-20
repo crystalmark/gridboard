@@ -280,3 +280,23 @@ b { font-variant-numeric:tabular-nums; }
 .col-mid .fuel span, .col-hist .fuel span { overflow:hidden; text-overflow:ellipsis; }
 .col-mid .fuel .bar, .col-hist .fuel .bar { height:.6rem; } .col-mid .fuel small, .col-hist .fuel small { font-size:.75rem; }
 .col-mid h2:has(+ .demand), .col-hist h2:has(+ .demand) { display:none; }
+
+/* Power map */
+#view-power { display:grid; grid-template-columns:1fr 24rem; gap:.7rem; }
+#view-power canvas { position:absolute; inset:0; width:100%; height:100%; }
+#psky { pointer-events:none; }
+.p-key { position:absolute; left:.8rem; top:.6rem; right:.8rem; display:flex; flex-wrap:wrap; gap:.2rem .9rem; font-size:.82rem; color:var(--dim); pointer-events:none; }
+.p-key span { display:flex; align-items:center; gap:.35rem; }
+.p-key .sq { width:.7rem; height:.7rem; border-radius:.15rem; } .p-key .dot { width:.7rem; height:.7rem; border-radius:50%; }
+.p-key .ring { width:.7rem; height:.7rem; border-radius:50%; border:.12rem solid #b18cff; }
+.zoom { position:absolute; left:.6rem; bottom:.6rem; display:flex; flex-direction:column; gap:.4rem; z-index:1; }
+.zoom button { font:700 1.4rem system-ui, sans-serif; width:2.8rem; height:2.8rem; color:var(--text); background:color-mix(in srgb, var(--card) 90%, transparent); border:.1rem solid var(--line); border-radius:.6rem; }
+#p-summary { font-size:1.05rem; line-height:1.5; } #p-summary b { font-size:1.25rem; }
+#p-list { display:flex; flex-direction:column; gap:.35rem; }
+.p-row { display:grid; grid-template-columns:.8rem 1fr auto; gap:.6rem; align-items:center; text-align:left; background:none; border:0; border-bottom:.07rem solid var(--line); padding:0 0 .35rem; color:var(--text); font:inherit; font-size:1.1rem; }
+.p-row:last-child { border-bottom:0; } .p-row i { width:.8rem; height:.8rem; border-radius:.18rem; }
+.p-row span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .p-row b { font-variant-numeric:tabular-nums; }
+@media (orientation: portrait) {
+  #view-power { grid-template-columns:1fr; grid-template-rows:1fr auto; }
+  #view-power .t-side { max-height:22rem; display:grid; grid-template-columns:17rem 1fr; }
+}

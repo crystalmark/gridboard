@@ -1,11 +1,11 @@
 // Live grid data, fetched by the Pi and cached so the screen (and any side gadget) reads one tidy document.
 // Every source is cached on its own; when one fails the last good value is served and named in `stale`.
-const ELEXON = 'https://data.elexon.co.uk/bmrs/api/v1';
-const CARBON = 'https://api.carbonintensity.org.uk';
+export const ELEXON = 'https://data.elexon.co.uk/bmrs/api/v1';
+export const CARBON = 'https://api.carbonintensity.org.uk';
 const UA = { 'user-agent': 'gridboard/0.1 (desk display)', accept: 'application/json' };
 
 const cache = new Map();
-async function cached(key, ttlMs, fn) {
+export async function cached(key, ttlMs, fn) {
   const hit = cache.get(key) || {};
   if (hit.at && Date.now() - hit.at < ttlMs) return hit;
   if (hit.retryAt > Date.now()) return hit; // a source that just failed is left alone for a moment
@@ -19,12 +19,12 @@ async function cached(key, ttlMs, fn) {
   if (hit.value === undefined) await hit.pending;
   return hit;
 }
-const getJson = async (url) => {
+export const getJson = async (url) => {
   const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(15_000) });
   if (!r.ok) throw new Error(`${new URL(url).hostname} answered ${r.status}`);
   return r.json();
 };
-const iso = (d) => new Date(d).toISOString().replace(/\.\d+Z$/, 'Z');
+export const iso = (d) => new Date(d).toISOString().replace(/\.\d+Z$/, 'Z');
 
 export const FUELS = [
   { key: 'wind', label: 'Wind', codes: ['WIND'] },
@@ -63,7 +63,7 @@ export function buildMix(rows, solarMw = 0) {
   return { mix, totalMw, exportsMw: Math.max(0, -Math.round(net)), interconnectors: order.map((c) => countries[c]).filter(Boolean) };
 }
 
-const latestFuel = () => cached('fuelinst', 90_000, async () => {
+export const latestFuel = () => cached('fuelinst', 90_000, async () => {
   const { data } = await getJson(`${ELEXON}/datasets/FUELINST?format=json`);
   const latest = data.reduce((m, r) => (r.startTime > m ? r.startTime : m), '');
   return { at: latest, rows: data.filter((r) => r.startTime === latest) };

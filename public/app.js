@@ -59,12 +59,14 @@ function tick() {
   if (view !== shown) {
     shown = view; if (!$('sheet').hidden) closeSheet();
     const custom = !VIEWS.includes(view);
-    $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-custom').hidden = !custom;
+    $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-power').hidden = view !== 'power'; $('view-custom').hidden = !custom;
     $('credit').textContent = view === 'grid' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO Carbon Intensity (CC BY 4.0) · Sheffield Solar PV_Live · Open-Meteo'
+      : view === 'power' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO (Open Data Licence, CC BY 4.0) · Power Station Dictionary (MIT) · Open-Meteo'
       : view === 'trains' || view === 'follow' || view === 'steam' ? 'Powered by National Rail Enquiries · Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
     if (view === 'trains') { loadTrains(); loadRail(); }
     if (view === 'follow') loadFollow();
     if (view === 'steam') loadSteam();
+    if (view === 'power') loadPower();
     if (view === 'grid') loadFreq();
   }
   const f = $('frame');
@@ -177,7 +179,7 @@ let backdrop = null, rail = null, picked = null;
 // Dragging a map: how far each has been pulled from where it would sit, in degrees. It eases back after a pause.
 const pan = {}, panBack = {};
 const shifted = (id, mid) => (pan[id] ? { lat: mid.lat + pan[id].dlat, lon: mid.lon + pan[id].dlon } : mid);
-const redraw = { map: () => drawMap(), fmap: () => drawFollow(), smap: () => drawSteam() };
+const redraw = { map: () => drawMap(), fmap: () => drawFollow(), smap: () => drawSteam(), pmap: () => drawPower() };
 let redrawDue = null, lastDrag = 0;
 const redrawSoon = (id) => { (redrawDue ||= new Set()).add(id); requestAnimationFrame(() => { const ids = redrawDue; redrawDue = null; ids?.forEach((i) => redraw[i]()); }); };
 function recentre(id) {
@@ -191,12 +193,12 @@ function mapTools(id) {
   if (!el) {
     el = document.createElement('div'); el.className = 'map-tools'; el.innerHTML = '<button class="back" hidden></button><button class="layers">Map</button><em class="map-credit"></em>'; box.append(el);
     el.querySelector('.back').addEventListener('click', () => recentre(id));
-    el.querySelector('.layers').addEventListener('click', () => openSheet(`<h1>Map</h1><p class="dim">What the maps are drawn over. Street, terrain and satellite come from the internet.</p><div class="sheet-actions">${MAP_LAYERS.map((l) => actBtn(l[0].toUpperCase() + l.slice(1), { do: 'mapLayer', layer: l }, config.mapLayer === l ? 'main' : '')).join('')}</div>`));
+    el.querySelector('.layers').addEventListener('click', () => openSheet(`<h1>Map</h1><p class="dim">Background layer</p><div class="sheet-actions">${MAP_LAYERS.map((l) => actBtn(l[0].toUpperCase() + l.slice(1), { do: 'mapLayer', layer: l }, config.mapLayer === l ? 'main' : '')).join('')}</div>`));
   }
   const back = el.querySelector('.back'); back.hidden = !pan[id]; back.textContent = id === 'fmap' ? 'Back to the train' : 'Re-centre';
   el.querySelector('.map-credit').textContent = TILES[config.mapLayer]?.credit || '';
 }
-for (const id of ['map', 'fmap', 'smap']) {
+for (const id of ['map', 'fmap', 'smap', 'pmap']) {
   const cv = $(id); let start = null; cv.style.touchAction = 'none';
   cv.addEventListener('pointerdown', (e) => { if (where[id]) { start = { x: e.clientX, y: e.clientY, from: pan[id] || { dlat: 0, dlon: 0 }, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch { /* fine without */ } } });
   cv.addEventListener('pointermove', (e) => {
@@ -356,14 +358,14 @@ function drawFollow() {
   const t = follow.train, now = Date.now() + followSkew;
   $('f-sample').hidden = !follow.sample;
   if (!t) {
-    $('f-title').textContent = follow.charter ? 'Steam train' : `${follow.from.name} to ${follow.to.name}`; $('f-where').textContent = follow.charter ? follow.error : follow.error ? 'Train times are not available at the moment.' : 'Waiting for the next train on this journey to appear on the departure board.'; $('f-next').textContent = '';
+    $('f-title').textContent = follow.charter ? 'Steam train' : `${follow.from.name} to ${follow.to.name}`; $('f-where').textContent = follow.charter ? follow.error : follow.error ? 'Departures unavailable' : 'Awaiting next departure'; $('f-next').textContent = '';
     $('f-tag').hidden = true; $('f-stop').textContent = '–'; $('f-count').textContent = ''; $('f-calls').innerHTML = ''; $('f-after').textContent = '';
     return;
   }
   const p = trainAt(t.calls, now), next = t.calls[p.next], late = t.lateMin ? `${t.lateMin} min late` : 'On time';
   $('f-title').textContent = t.title;
-  $('f-where').textContent = p.state === 'waiting' ? `${late}. Waiting to leave ${t.calls[0].name}.` : p.state === 'arrived' ? `Arrived at ${next.name}.` : p.state === 'at station' ? `${late}, standing at ${t.calls[p.prev].name}.` : `${late}, ${p.frac < 0.5 ? 'leaving' : 'approaching'} ${p.frac < 0.5 ? t.calls[p.prev].name : next.name}.`;
-  if (t.seen === false && p.state !== 'waiting') $('f-where').textContent = 'Not reported by the live feed yet: shown where its timetable puts it.';
+  $('f-where').textContent = p.state === 'waiting' ? `${late} · at ${t.calls[0].name}` : p.state === 'arrived' ? `Arrived ${next.name}` : p.state === 'at station' ? `${late} · at ${t.calls[p.prev].name}` : `${late} · ${p.frac < 0.5 ? 'leaving' : 'approaching'} ${p.frac < 0.5 ? t.calls[p.prev].name : next.name}`;
+  if (t.seen === false && p.state !== 'waiting') $('f-where').textContent = 'No live report · timetable position';
   $('f-next').textContent = [p.state === 'arrived' ? '' : `next: ${t.calls[Math.max(p.next, 1)].name} ${clockFmt.format(t.calls[Math.max(p.next, 1)].t)}`, t.operator, t.coaches ? `${t.coaches} coaches` : ''].filter(Boolean).join(' · ');
   $('f-tag').hidden = p.state === 'arrived';
   $('f-speed').textContent = p.state === 'moving' ? `about ${p.speedMph} mph` : p.state === 'waiting' ? 'at the platform' : 'stopped';
@@ -437,10 +439,10 @@ function openSheet(html) {
   clearTimeout(sheetTimer); sheetTimer = setTimeout(closeSheet, 60_000);
   override = { view: shown, until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; // stay on this view meanwhile
 }
-function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (picked) { picked = null; drawMap(); } }
+function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (picked) { picked = null; drawMap(); } if (pickedPlant != null) { pickedPlant = null; drawPower(); } }
 async function act(what) {
   let r; try { r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = null; }
-  if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'This can be changed on the display\'s own screen, or by asking Claude.')}</p>`); return; }
+  if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'Change on the display or via Claude.')}</p>`); return; }
   closeSheet(); if (what.do !== 'mapArea' && what.do !== 'mapLayer') override = null; pollConfig();
 }
 $('sheet-x').addEventListener('click', closeSheet);
@@ -454,24 +456,23 @@ const sampleBadge = (on) => (on ? ' <span class="badge">SAMPLE · NOT LIVE</span
 
 async function openStation(name) {
   openSheet(`<h1>${esc(name)}</h1><p class="dim">Loading…</p>`);
-  let d; try { d = await getJson(`api/station?name=${encodeURIComponent(name)}`); } catch { return openSheet(`<h1>${esc(name)}</h1><p>No information for this station.</p>`); }
+  let d; try { d = await getJson(`api/station?name=${encodeURIComponent(name)}`); } catch { return openSheet(`<h1>${esc(name)}</h1><p>No data</p>`); }
   const b = d.board, st = d.station;
-  const rows = !b ? '<p class="dim">No departure board for this station.</p>' : b.services.length
+  const rows = !b ? '<p class="dim">No departure board</p>' : b.services.length
     ? `<div class="sheet-rows">${b.services.map((x) => `<button data-act="${esc(JSON.stringify({ do: 'follow', from: st.name, to: x.destination }))}"><b>${esc(x.due)}</b><span>${esc(x.destination)}</span><span>${x.platform ? 'P' + esc(x.platform) : ''}</span><span class="${x.status}">${x.status === 'ontime' ? 'On time' : esc(x.expected)}</span><i>${d.local ? 'Follow ›' : ''}</i></button>`).join('')}</div>`
-    : `<p class="dim">${b.error ? 'Train times are not available at the moment.' : 'No trains are due in the next two hours.'}</p>`;
-  const steamLines = d.steam.map((x) => `<p>🚂 <b>${esc(x.headcode)} ${esc(x.name || '')}</b> ${x.calls ? 'calls' : 'passes'} about ${clockFmt.format(x.at)}${d.steamSample ? ' <span class="badge">SAMPLE</span>' : ''}</p>`).join('');
+    : `<p class="dim">${b.error ? 'Departures unavailable' : 'No departures in next 2 h'}</p>`;
+  const steamLines = d.steam.map((x) => `<p>🚂 <b>${esc(x.headcode)} ${esc(x.name || '')}</b> ${x.calls ? 'calls' : 'passes'} ~${clockFmt.format(x.at)}${d.steamSample ? ' <span class="badge">SAMPLE</span>' : ''}</p>`).join('');
   openSheet(`<h1>${esc(st.name)}<small>${esc(st.crs || '')}</small></h1><p class="dim">Departures${sampleBadge(b?.sample)}</p>${rows}${steamLines}
-    ${d.local ? `<div class="sheet-actions">${st.crs && !d.home ? actBtn('Show this station on the board', { do: 'station', name: st.name }, 'main') : ''}${actBtn('Watch for steam here', { do: 'steamSite', name: st.name })}</div>` : ''}`);
+    ${d.local ? `<div class="sheet-actions">${st.crs && !d.home ? actBtn('Set as board station', { do: 'station', name: st.name }, 'main') : ''}${actBtn('Steam alerts here', { do: 'steamSite', name: st.name })}</div>` : ''}`);
 }
 async function openTrain(lat, lon) {
   let t; try { t = await getJson(`api/rail/train?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`); } catch { return; }
   picked = { lat: t.lat, lon: t.lon }; drawMap();
-  const kind = { passenger: 'Passenger train', freight: 'Freight train', special: 'Special train' }[t.kind];
-  const seen = t.reportedMinAgo == null ? '' : t.reportedMinAgo < 1 ? ', just now' : `, ${t.reportedMinAgo} min ago`;
+  const kind = { passenger: 'Passenger', freight: 'Freight', special: 'Special' }[t.kind];
+  const seen = t.reportedMinAgo == null ? '' : t.reportedMinAgo < 1 ? ' · now' : ` · ${t.reportedMinAgo} min ago`;
   openSheet(`<h1>${esc(t.headcode || kind)}${t.headcode ? `<small>${kind}</small>` : ''}${sampleBadge(t.sample)}</h1>
-    <p>${t.sample ? 'At' : 'Last reported at'} <b>${esc(t.place || 'an unnamed place')}</b>${seen}</p>
-    <p class="${t.lateMin >= 5 ? '' : 'dim'}">${t.lateMin >= 1 ? `Running <b>${t.lateMin} min late</b>` : 'Running on time'}${t.trainsHere > 1 ? ` · ${t.trainsHere} trains at this spot` : ''}</p>
-    <p class="dim">A train shows at the last station it reported from, ringed on the map.</p>
+    <p>${t.sample ? 'At' : 'Last report'} <b>${esc(t.place || 'Unknown')}</b>${seen}</p>
+    <p class="${t.lateMin >= 5 ? '' : 'dim'}">${t.lateMin >= 1 ? `<b>${t.lateMin} min late</b>` : 'On time'}${t.trainsHere > 1 ? ` · ${t.trainsHere} trains here` : ''}</p>
     ${t.place ? `<div class="sheet-actions"><button class="main" data-station="${esc(t.place)}">${esc(t.place)} station ›</button></div>` : ''}`);
 }
 // What is under a finger on a map: the nearest of a list of [lat, lon, …] within reach pixels.
@@ -490,23 +491,23 @@ for (const id of ['map', 'fmap', 'smap']) $(id).addEventListener('click', (e) =>
 // A tap on a steam train follows it straight away; one with no known route (nothing to follow) shows what is known.
 function tapCharter(c) { if (c.hasRoute !== false) followSteam(c.id); else openCharter(c); }
 function openCharter(c) {
-  const kind = { yes: 'Steam', likely: 'Likely steam', unknown: 'Special train', no: 'Not steam' }[c.steam];
+  const kind = { yes: 'Steam', likely: 'Likely steam', unknown: 'Special', no: 'Not steam' }[c.steam];
   openSheet(`<h1>${esc(c.headcode)}<small>${esc(c.name || '')}</small>${sampleBadge(steam.sample)}</h1>
     <p><b>${kind}</b>${c.locomotive ? ': ' + esc(c.locomotive) : ''}${c.operator ? ' · ' + esc(c.operator) : ''}</p>
-    ${c.from ? `<p>${esc(c.from)} to ${esc(c.to)}</p>` : ''}
-    ${c.reported?.place ? `<p>Last reported at <b>${esc(c.reported.place)}</b> ${clockFmt.format(c.reported.at)}${c.lateMin ? `, ${c.lateMin} min late` : ', on time'}</p>` : ''}
-    <p>${c.state === 'unseen' ? 'Planned to be running, but the live feed has not reported it: it may not be running.' : c.state === 'waiting' ? `Leaves ${esc(c.from)} at ${clockFmt.format(c.starts)}` : `${c.milesAway} miles from ${esc(steam.site.name)}${c.nextPlace ? ', next ' + esc(c.nextPlace) : ''}${c.speedMph ? `, about ${c.speedMph} mph` : ''}`}</p>
-    ${c.site && !c.site.passed && c.site.at ? `<p>Passes ${esc(steam.site.name)} about <b>${clockFmt.format(c.site.at)}</b></p>` : ''}
-    <div class="sheet-actions">${c.hasRoute ? `<button class="main" data-steam="${esc(c.id)}">Follow this train</button>` : ''}${c.nextPlace ? `<button data-station="${esc(c.nextPlace)}">${esc(c.nextPlace)} station ›</button>` : ''}</div>`);
+    ${c.from ? `<p>${esc(c.from)} → ${esc(c.to)}</p>` : ''}
+    ${c.reported?.place ? `<p>Last report <b>${esc(c.reported.place)}</b> ${clockFmt.format(c.reported.at)} · ${c.lateMin ? `${c.lateMin} min late` : 'on time'}</p>` : ''}
+    <p>${c.state === 'unseen' ? 'Planned · no live report' : c.state === 'waiting' ? `Departs ${esc(c.from)} ${clockFmt.format(c.starts)}` : `${c.milesAway} mi from ${esc(steam.site.name)}${c.nextPlace ? ' · next ' + esc(c.nextPlace) : ''}${c.speedMph ? ` · ~${c.speedMph} mph` : ''}`}</p>
+    ${c.site && !c.site.passed && c.site.at ? `<p>Passes ${esc(steam.site.name)} <b>~${clockFmt.format(c.site.at)}</b></p>` : ''}
+    <div class="sheet-actions">${c.hasRoute ? `<button class="main" data-steam="${esc(c.id)}">Follow</button>` : ''}${c.nextPlace ? `<button data-station="${esc(c.nextPlace)}">${esc(c.nextPlace)} station ›</button>` : ''}</div>`);
 }
 // Trains screen: a row of the board, the station's name, the map's reach.
 $('rows').addEventListener('click', (e) => {
   const s = boardData?.services[e.target.closest('[data-row]')?.dataset.row]; if (!s) return;
   openSheet(`<h1>${esc(s.due)} to ${esc(s.destination)}${sampleBadge(boardData.sample)}</h1>
-    <p>${s.status === 'ontime' ? 'On time' : s.status === 'cancelled' ? '<b>Cancelled</b>' : `Expected <b>${esc(s.expected)}</b>`}${s.platform ? ` · platform ${esc(s.platform)}` : ''}${s.operator ? ` · ${esc(s.operator)}` : ''}${s.coaches ? ` · ${s.coaches} coaches` : ''}</p>
+    <p>${s.status === 'ontime' ? 'On time' : s.status === 'cancelled' ? '<b>Cancelled</b>' : `Expected <b>${esc(s.expected)}</b>`}${s.platform ? ` · Plat ${esc(s.platform)}` : ''}${s.operator ? ` · ${esc(s.operator)}` : ''}${s.coaches ? ` · ${s.coaches} coaches` : ''}</p>
     ${s.reason ? `<p class="dim">${esc(s.reason)}</p>` : ''}
     <div class="sheet-rows two">${(s.calls || []).slice(0, 9).map((c) => `<button data-station="${esc(c.name)}"><span>${esc(c.name)}</span><span>${esc(c.time || '')}</span></button>`).join('')}</div>
-    ${s.status === 'cancelled' ? '' : `<div class="sheet-actions">${actBtn('Follow this train', { do: 'follow', from: boardData.station.name, to: s.destination }, 'main')}</div>`}`);
+    ${s.status === 'cancelled' ? '' : `<div class="sheet-actions">${actBtn('Follow', { do: 'follow', from: boardData.station.name, to: s.destination }, 'main')}</div>`}`);
 });
 $('stn').addEventListener('click', () => openStation($('stn').textContent));
 $('map-area').addEventListener('click', () => act({ do: 'mapArea' }));
@@ -518,29 +519,28 @@ const spark = (vals, colour) => { const max = Math.max(...vals, 1), W = 1000, H 
 $('mix').addEventListener('click', (e) => {
   const key = e.target.closest('[data-fuel]')?.dataset.fuel, m = gridData?.mix.find((x) => x.key === key); if (!m) return;
   const h = gridData.history.filter((p) => p[key] != null), vals = h.map((p) => p[key] || 0);
-  let detail = '<p class="dim">No history for this one.</p>';
-  if (vals.length > 2) { const lo = vals.indexOf(Math.min(...vals)), hi = vals.indexOf(Math.max(...vals)); detail = `${spark(vals, css('--' + key) || css('--text'))}<p class="dim">Last 24 hours: lowest ${gw(vals[lo])} GW at ${clockFmt.format(new Date(h[lo].t))}, highest ${gw(vals[hi])} GW at ${clockFmt.format(new Date(h[hi].t))}</p>`; }
-  openSheet(`<h1>${esc(m.label)}</h1><p><span class="big">${gw(m.mw)}</span> GW now · ${m.pct.toFixed(0)}% of Britain's power</p>${detail}`);
+  let detail = '<p class="dim">No history</p>';
+  if (vals.length > 2) { const lo = vals.indexOf(Math.min(...vals)), hi = vals.indexOf(Math.max(...vals)); detail = `${spark(vals, css('--' + key) || css('--text'))}<p class="dim">24 h · min ${gw(vals[lo])} GW ${clockFmt.format(new Date(h[lo].t))} · max ${gw(vals[hi])} GW ${clockFmt.format(new Date(h[hi].t))}</p>`; }
+  openSheet(`<h1>${esc(m.label)}</h1><p><span class="big">${gw(m.mw)}</span> GW · ${m.pct.toFixed(0)}% of generation</p>${detail}`);
 });
 $('links').addEventListener('click', (e) => {
   const c = gridData?.interconnectors.find((x) => x.country === e.target.closest('[data-link]')?.dataset.link); if (!c) return;
   const mw = Math.round(c.mw);
-  openSheet(`<h1>${esc(c.country)}</h1><p><span class="big">${gw(Math.abs(mw))}</span> GW ${mw > 20 ? 'coming to Britain' : mw < -20 ? 'going from Britain' : ': nothing flowing'}</p>
-    ${(c.links || []).length ? `<div class="sheet-rows two">${c.links.map((l) => `<div><span>${esc(l.name)}</span><span>${gw(Math.abs(l.mw))} GW ${l.mw >= 0 ? 'in' : 'out'}</span></div>`).join('')}</div>` : ''}
-    <p class="dim">Undersea cables let Britain buy power when it is cheaper abroad and sell when there is plenty here.</p>`);
+  openSheet(`<h1>${esc(c.country)}</h1><p><span class="big">${gw(Math.abs(mw))}</span> GW ${mw > 20 ? 'import' : mw < -20 ? 'export' : '· idle'}</p>
+    ${(c.links || []).length ? `<div class="sheet-rows two">${c.links.map((l) => `<div><span>${esc(l.name)}</span><span>${gw(Math.abs(l.mw))} GW ${l.mw >= 0 ? 'in' : 'out'}</span></div>`).join('')}</div>` : ''}`);
 });
 $('history').addEventListener('click', (e) => {
   const h = gridData?.history; if (!h?.length) return;
   const box = e.currentTarget.getBoundingClientRect(), p = h[Math.round(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * (h.length - 1))];
   const parts = FUEL_ORDER.map((k) => [k, p[k] || 0]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]), total = parts.reduce((s, x) => s + x[1], 0);
   const label = (k) => gridData.mix.find((m) => m.key === k)?.label || k;
-  openSheet(`<h1>At ${clockFmt.format(new Date(p.t))}</h1><p><span class="big">${gw(total)}</span> GW being made</p>
+  openSheet(`<h1>${clockFmt.format(new Date(p.t))}</h1><p><span class="big">${gw(total)}</span> GW generation</p>
     <div class="sheet-rows two">${parts.map(([k, v]) => `<div><span style="color:${css('--' + k) || 'inherit'}">${esc(label(k))}</span><span>${gw(v)} GW · ${((v / total) * 100).toFixed(0)}%</span></div>`).join('')}</div>`);
 });
 const freqSheet = () => openSheet(`<h1>Grid frequency</h1><p><span class="big">${esc($('hz').textContent)}</span> Hz ${esc($('hz-note').textContent)}</p>
-  <p>The whole grid hums at 50 Hz. When more power is being used than made it sags a little; when more is being made it rises. The control room keeps it between 49.8 and 50.2.</p>`);
-const carbonSheet = () => openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> g CO₂ per kWh across Britain · <b>${esc($('ci-reg').textContent)}</b> in ${esc($('ci-reg-name').textContent)}</p>
-  <p>How much carbon dioxide is given off for each unit of electricity used right now. Windy, sunny hours are low; still, dark evenings on gas are high.</p>`);
+  <p class="dim">Target 50.000 Hz · operational limits 49.8–50.2 · below 50: demand exceeds generation</p>`);
+const carbonSheet = () => openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> gCO₂/kWh Britain · <b>${esc($('ci-reg').textContent)}</b> ${esc($('ci-reg-name').textContent)}</p>
+  <p class="dim">CO₂ emitted per kWh consumed, now</p>`);
 
 // The big panel. A tap on any other panel swaps it into the big place (top left) and the one that was there takes
 // its place; a tap inside the big panel opens its detail as before. It goes back to the fuel mix after ten minutes.
@@ -577,16 +577,16 @@ async function loadSteam() {
   el.hidden = !a || following; if (a) { el.dataset.id = a.id; el.firstElementChild.textContent = steam.sample ? 'SAMPLE' : 'STEAM'; el.children[1].textContent = a.text; }
   if (shown !== 'steam') return;
   const list = steam.charters, moving = list.filter((c) => c.state !== 'waiting' && c.state !== 'unseen');
-  $('s-sample').hidden = !steam.sample; $('s-site').textContent = `${steam.miles} miles around ${steam.site.name}`;
+  $('s-sample').hidden = !steam.sample; $('s-site').textContent = `${steam.miles} mi around ${steam.site.name}`;
   const coming = list.filter((c) => c.site && !c.site.passed);
-  $('s-summary').innerHTML = `<b>${moving.length}</b> on the move in Britain. ${coming.length ? `<b>${coming.length}</b> due past ${esc(steam.site.name)}.` : `None due past ${esc(steam.site.name)}.`} Alerts ${steam.alerts ? 'on' : 'off'}.`;
+  $('s-summary').innerHTML = `<b>${moving.length}</b> moving · <b>${coming.length}</b> due past ${esc(steam.site.name)} · alerts ${steam.alerts ? 'on' : 'off'}`;
   const kind = { yes: 'Steam', likely: 'Likely steam', unknown: 'Special', no: 'Not steam' };
   $('s-list').innerHTML = list.filter((c) => c.state !== 'unseen' || c.site).slice(0, 7).map((c) => {
-    const near = c.site && !c.site.passed ? `Passes ${esc(steam.site.name)} ${c.site.at ? 'about ' + clockFmt.format(c.site.at) : 'soon'}` : '';
-    const where = c.state === 'unseen' ? 'Planned, but not reported running' : c.state === 'waiting' ? `Leaves ${esc(c.from)} ${clockFmt.format(c.starts)}` : `${c.milesAway} miles away${c.nextPlace ? ', next ' + esc(c.nextPlace) : ''}`;
+    const near = c.site && !c.site.passed ? `Passes ${esc(steam.site.name)} ${c.site.at ? '~' + clockFmt.format(c.site.at) : 'soon'}` : '';
+    const where = c.state === 'unseen' ? 'Planned · no live report' : c.state === 'waiting' ? `Departs ${esc(c.from)} ${clockFmt.format(c.starts)}` : `${c.milesAway} mi${c.nextPlace ? ' · next ' + esc(c.nextPlace) : ''}`;
     return `<button class="s-row ${c.steam} ${c.state === 'waiting' || c.state === 'unseen' ? 'waiting' : ''}" data-id="${esc(c.id)}"><code>${esc(c.headcode)}</code><b>${esc(c.name || (c.from ? `${c.from} to ${c.to}` : 'Special train'))}</b>
-      <small>${kind[c.steam]}${c.locomotive ? ': ' + esc(c.locomotive) : ''} · ${esc(c.from ? `${c.from} to ${c.to}` : c.operator || 'route not known yet')}</small><small class="${near ? 'near' : ''}">${near || where}</small></button>`;
-  }).join('') || '<p>No steam or special trains are running at the moment.</p>';
+      <small>${kind[c.steam]}${c.locomotive ? ': ' + esc(c.locomotive) : ''} · ${esc(c.from ? `${c.from} → ${c.to}` : c.operator || 'Route unknown')}</small><small class="${near ? 'near' : ''}">${near || where}</small></button>`;
+  }).join('') || '<p>No specials running</p>';
   requestAnimationFrame(drawSteam);
 }
 function drawSteam() {
@@ -631,7 +631,155 @@ function drawSteam() {
   c.font = `600 ${13 * u}px system-ui, sans-serif`; c.fillStyle = css('--accent'); c.fillText(steam.site.name, sx + 8 * u, sy + 12 * u);
 }
 
-function refreshAll() { loadGrid(); loadFreq(); loadTrains(); loadRail(); loadFollow(); loadSteam(); }
+// Power map ----------------------------------------------------------------------------------------------------------
+// Every power station and wind farm sized by what it is putting out, the cables abroad, each region shaded by how
+// clean its electricity is, and the wind blowing across it all.
+let power = null, outlines = null, pzoom = 1, pzoomBack = null;
+const FUEL_NAME = { gas: 'Gas', nuclear: 'Nuclear', biomass: 'Biomass', hydro: 'Hydro', storage: 'Pumped storage', wind: 'Wind', other: 'Battery' };
+const CI_COLOUR = { 'very low': '#3ddc84', low: '#8fc15c', moderate: '#f6c945', high: '#ef7d45', 'very high': '#ff5d5d' };
+const CUT = '#b18cff';
+const pw = (mw) => (Math.abs(mw) >= 1000 ? `${(mw / 1000).toFixed(1)} GW` : `${Math.round(mw)} MW`);
+const cap1 = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
+async function loadPower() {
+  if (shown !== 'power') return;
+  try { outlines ||= await getJson('api/power/regions'); power = await track('power', getJson('api/power')); } catch { return; }
+  const on = power.plants.filter((p) => p.mw > 0).sort((a, b) => b.mw - a.mw), wind = on.filter((p) => p.fuel === 'wind').reduce((s, p) => s + p.mw, 0);
+  $('p-summary').innerHTML = `<b>${on.length}</b> sites generating<br>Wind <b>${pw(wind)}</b>${power.curtailedMw ? ` · curtailed <b style="color:${CUT}">${pw(power.curtailedMw)}</b>` : ''}`;
+  $('p-list').innerHTML = on.slice(0, 9).map((p) => `<button class="p-row" data-i="${p.i}"><i style="background:var(--${p.fuel})"></i><span>${esc(p.name)}</span><b>${pw(p.mw)}</b></button>`).join('') || '<p class="dim">No data</p>';
+  drawPower();
+}
+function drawPower() {
+  const cv = $('pmap'); if (!power || !outlines || shown !== 'power') return;
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const u = Math.min(w, h) / 600, mid = shifted('pmap', { lat: 55.15, lon: -2.6 }), k = Math.min(h / 1210, w / 900) * pzoom, kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k;
+  const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
+  where.pmap = { X, Y, kx, ky, w, h };
+  const layered = drawTiles(c, cv, mid, kx, ky, w, h);
+  // Regions, shaded by carbon intensity where the figures are in.
+  const info = new Map(power.regions.map((r) => [r.id, r]));
+  c.lineJoin = 'round'; c.lineWidth = 1 * u; c.strokeStyle = css('--bg');
+  for (const r of outlines) {
+    const col = CI_COLOUR[info.get(r.id)?.index];
+    c.fillStyle = col || css('--dim'); c.globalAlpha = col ? (layered ? 0.22 : 0.3) : (layered ? 0.08 : 0.16);
+    c.beginPath(); for (const g of r.rings) { for (let i = 0; i < g.length; i += 2) (i ? c.lineTo(X(g[i + 1]), Y(g[i])) : c.moveTo(X(g[i + 1]), Y(g[i]))); c.closePath(); }
+    c.fill(); c.globalAlpha = 0.9; c.stroke();
+  }
+  c.globalAlpha = 1;
+  // Cloud: a soft haze where the sky is covered.
+  for (const [lat, lon, , , cloud] of power.skies) {
+    if (cloud < 40) continue; const x = X(lon), y = Y(lat), r = 95 * k, g = c.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(160,175,200,${(0.11 * cloud) / 100})`); g.addColorStop(1, 'rgba(160,175,200,0)'); c.fillStyle = g; c.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  // Cables abroad: thicker with more power, dashed, coloured by which way it is going.
+  const placed = [], say = (text, sub, x, y, colour) => {
+    c.font = `700 ${13 * u}px system-ui, sans-serif`; const tw = Math.max(c.measureText(text).width, sub ? c.measureText(sub).width : 0) + 8 * u, th = (sub ? 32 : 18) * u;
+    let lx = Math.min(w - tw - 2, Math.max(2, x)), ly = y;
+    if (placed.some((q) => lx < q.x + q.tw && q.x < lx + tw && ly < q.y + q.th && q.y < ly + th)) ly += th + 2 * u;
+    if (placed.some((q) => lx < q.x + q.tw && q.x < lx + tw && ly < q.y + q.th && q.y < ly + th)) return;
+    placed.push({ x: lx, y: ly, tw, th });
+    c.fillStyle = css('--bg'); c.globalAlpha = 0.7; c.fillRect(lx, ly, tw, th); c.globalAlpha = 1; c.textBaseline = 'middle';
+    c.fillStyle = css('--text'); c.fillText(text, lx + 4 * u, ly + 9 * u);
+    if (sub) { c.font = `600 ${12 * u}px system-ui, sans-serif`; c.fillStyle = colour || css('--dim'); c.fillText(sub, lx + 4 * u, ly + 23 * u); }
+  };
+  c.lineCap = 'round';
+  for (const cb of power.cables) {
+    const [la, lo, la2, lo2] = cb.at, dir = cb.mw > 20 ? 'in' : cb.mw < -20 ? 'out' : '';
+    cb.colour = dir === 'in' ? css('--wind') : dir === 'out' ? CUT : css('--dim');
+    c.strokeStyle = cb.colour; c.lineWidth = (2 + Math.min(6, Math.abs(cb.mw) / 250)) * u; c.setLineDash([9 * u, 8 * u]); c.globalAlpha = dir ? 0.9 : 0.5;
+    c.beginPath(); c.moveTo(X(lo), Y(la)); c.lineTo(X(lo2), Y(la2)); c.stroke();
+  }
+  c.setLineDash([]); c.globalAlpha = 1;
+  // Stations and wind farms, small first so the large sit on top.
+  const size = (mw) => Math.max(3, Math.sqrt(Math.max(0, mw)) * 0.27) * u * Math.sqrt(pzoom);
+  for (const p of [...power.plants].sort((a, b) => a.mw - b.mw)) {
+    const x = X(p.lon), y = Y(p.lat); if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+    const col = css('--' + p.fuel) || css('--other'), on = p.mw > 0, s = size(p.mw);
+    if (p.fuel === 'wind') { // a turbine: three blades
+      c.strokeStyle = col; c.globalAlpha = on ? 0.95 : 0.3; c.lineWidth = Math.max(1.2 * u, s * 0.28);
+      for (let b = 0; b < 3; b++) { const a = -Math.PI / 2 + (b * 2 * Math.PI) / 3; c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * s * 1.15, y + Math.sin(a) * s * 1.15); c.stroke(); }
+    } else {
+      c.globalAlpha = on ? 0.95 : 0.55; c.fillStyle = col; c.strokeStyle = col; c.lineWidth = 1.4 * u;
+      c.beginPath(); c.roundRect(x - s, y - s, 2 * s, 2 * s, s * 0.3); if (on) c.fill(); else c.stroke();
+      if (on) { c.strokeStyle = css('--bg'); c.lineWidth = 1 * u; c.stroke(); }
+    }
+    c.globalAlpha = 1;
+    if (p.cut >= 20 && p.fuel === 'wind') { c.strokeStyle = CUT; c.lineWidth = 2 * u; c.beginPath(); c.arc(x, y, s * 1.25 + 4 * u, 0, 7); c.stroke(); }
+    if (pickedPlant === p.i) { c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.beginPath(); c.arc(x, y, s * 1.4 + 6 * u, 0, 7); c.stroke(); }
+  }
+  // Names: the cables, then the largest stations for which there is room.
+  for (const cb of power.cables) { const x = X(cb.at[3]), y = Y(cb.at[2]); say(cb.name, Math.abs(cb.mw) > 20 ? `${pw(Math.abs(cb.mw))} ${cb.mw > 0 ? 'in' : 'out'}` : 'idle', x > w / 2 ? x + 4 * u : x - 80 * u, y - 16 * u, cb.colour); }
+  let named = 0;
+  for (const p of [...power.plants].sort((a, b) => b.mw - a.mw)) {
+    if (named >= 6 * pzoom || p.mw < 300 / pzoom) break; const x = X(p.lon), y = Y(p.lat); if (x < 0 || y < 0 || x > w || y > h) continue;
+    const before = placed.length; say(p.name, pw(p.mw), x + size(p.mw) + 4 * u, y - 9 * u); if (placed.length > before) named++;
+  }
+}
+// The wind: streaks drifting the way it blows, faster where it is stronger. Drawn on its own sheet over the map.
+const streaks = [];
+setInterval(() => {
+  const cv = $('psky'), m = where.pmap; if (shown !== 'power' || !power?.skies.length || !m || document.hidden) return;
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  while (streaks.length < 110) streaks.push({ x: Math.random() * w, y: Math.random() * h, age: Math.random() * 40 });
+  c.strokeStyle = css('--text'); c.lineCap = 'round'; c.lineWidth = 1.1;
+  for (const s of streaks) {
+    const lat = (m.Y(0) - s.y) / m.ky, lon = (s.x - m.X(0)) / m.kx; // the place under this streak
+    let near = power.skies[0], best = Infinity; for (const g of power.skies) { const d = (g[0] - lat) ** 2 + ((g[1] - lon) * 0.6) ** 2; if (d < best) { best = d; near = g; } }
+    const to = ((near[3] + 180) * Math.PI) / 180, v = 0.5 + near[2] * 0.16, dx = Math.sin(to) * v, dy = -Math.cos(to) * v; // blowing towards
+    c.globalAlpha = Math.min(0.32, 0.06 + near[2] / 120) * Math.min(1, s.age / 6, (40 - s.age) / 6);
+    c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x - dx * 5, s.y - dy * 5); c.stroke();
+    s.x += dx; s.y += dy; s.age += 1;
+    if (s.age > 40 || s.x < -10 || s.y < -10 || s.x > w + 10 || s.y > h + 10) { s.x = Math.random() * w; s.y = Math.random() * h; s.age = 0; }
+  }
+}, 80);
+let pickedPlant = null;
+const insideRing = (g, lat, lon) => { let inside = false; for (let i = 0, j = g.length - 2; i < g.length; j = i, i += 2) { if ((g[i] > lat) !== (g[j] > lat) && lon < ((g[j + 1] - g[i + 1]) * (lat - g[i])) / (g[j] - g[i]) + g[i + 1]) inside = !inside; } return inside; };
+async function openPlant(i) {
+  const p = power?.plants.find((x) => x.i === +i); if (!p) return;
+  pickedPlant = p.i; drawPower();
+  const head = `<h1>${esc(p.name)}<small>${FUEL_NAME[p.fuel] || ''}</small></h1><p><span class="big">${pw(p.mw).split(' ')[0]}</span> ${pw(p.mw).split(' ')[1]}${p.cap ? ` · ${Math.round((p.mw / p.cap) * 100)}% of ${pw(p.cap)}` : ''}</p>
+    ${p.cut >= 1 ? `<p style="color:${CUT}">${p.fuel === 'wind' ? 'Curtailed' : 'Instructed down'} ${pw(p.cut)}</p>` : ''}`;
+  const foot = '<p class="dim">Planned output, adjusted for control room instructions</p>';
+  openSheet(`${head}<p class="dim">Loading…</p>`);
+  let d; try { d = await getJson(`api/power/plant?i=${p.i}`); } catch { d = null; }
+  if (pickedPlant !== p.i || $('sheet').hidden) return;
+  const vals = (d?.history || []).map((x) => Math.max(0, x.mw));
+  const chart = vals.length > 2 ? `${spark(vals, css('--' + p.fuel) || css('--text'))}<p class="dim">24 h · min ${pw(Math.min(...vals))} · max ${pw(Math.max(...vals))}</p>` : '<p class="dim">No history</p>';
+  openSheet(`${head}${chart}${foot}`);
+}
+function openRegion(r) {
+  openSheet(`<h1>${esc(r.name)}<small>${esc(r.operator || '')}</small></h1>${r.intensity == null ? '<p class="dim">Carbon intensity unavailable</p>' : `<p><span class="big">${r.intensity}</span> gCO₂/kWh · <b style="color:${CI_COLOUR[r.index] || 'inherit'}">${esc(cap1(r.index))}</b></p>
+    <div class="sheet-rows two">${r.mix.slice(0, 8).map((m) => `<div><span>${esc(cap1(m.fuel))}</span><span>${m.perc.toFixed(0)}%</span></div>`).join('')}</div>`}`);
+}
+const openCable = (cb) => openSheet(`<h1>${esc(cb.name)}<small>${esc(cb.country)}</small></h1><p><span class="big">${pw(Math.abs(cb.mw)).split(' ')[0]}</span> ${pw(Math.abs(cb.mw)).split(' ')[1]} ${cb.mw > 20 ? 'import' : cb.mw < -20 ? 'export' : '· idle'}</p>`);
+$('pmap').addEventListener('click', (e) => {
+  const m = where.pmap; if (!m || !power || Date.now() - lastDrag < 400) return;
+  const box = e.currentTarget.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, reach = Math.max(20, box.height / 26);
+  // A station that is generating wins over an idle one next to it.
+  let best = null; for (const p of power.plants) { const d = Math.hypot(m.X(p.lon) - x, m.Y(p.lat) - y) - (p.mw > 0 ? 6 : 0); if (d < reach && (!best || d < best.d)) best = { d, p }; }
+  if (best) return openPlant(best.p.i);
+  for (const cb of power.cables) { // anywhere along a cable
+    const ax = m.X(cb.at[1]), ay = m.Y(cb.at[0]), bx = m.X(cb.at[3]), by = m.Y(cb.at[2]), t = Math.min(1.25, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+    if (Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y) < reach * 1.2) return openCable(cb);
+  }
+  const lat = (m.Y(0) - y) / m.ky, lon = (x - m.X(0)) / m.kx;
+  const hit = outlines.find((r) => r.rings.some((g) => insideRing(g, lat, lon)));
+  if (hit) openRegion(power.regions.find((r) => r.id === hit.id));
+});
+$('p-list').addEventListener('click', (e) => { const i = e.target.closest('[data-i]')?.dataset.i; if (i != null) openPlant(i); });
+function zoomPower(by) {
+  pzoom = Math.min(8, Math.max(1, pzoom * by)); clearTimeout(pzoomBack);
+  if (pzoom > 1) { pzoomBack = setTimeout(() => { pzoom = 1; recentre('pmap'); drawPower(); }, 90_000); override = { view: 'power', until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; }
+  else recentre('pmap');
+  drawPower();
+}
+$('p-in').addEventListener('click', () => zoomPower(2)); $('p-out').addEventListener('click', () => zoomPower(0.5));
+
+function refreshAll() { loadGrid(); loadFreq(); loadTrains(); loadRail(); loadFollow(); loadSteam(); loadPower(); }
+setInterval(loadPower, 60_000);
 setInterval(loadSteam, 20_000);
 setInterval(tick, 1000);
 setInterval(pollConfig, 10_000);
@@ -641,5 +789,5 @@ setInterval(loadTrains, 30_000);
 setInterval(loadRail, 20_000);
 setInterval(loadFollow, 20_000);
 setInterval(drawFollow, 1000);
-addEventListener('resize', drawMap);
+addEventListener('resize', () => { drawMap(); drawPower(); });
 tick(); pollConfig();

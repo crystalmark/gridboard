@@ -24,6 +24,9 @@ Owner's computer ── Claude Desktop ── extension/ (a few lines) ── ht
   worked out from the timetable and reported delay, so the screen says "about".
   "Zoom out to 20 miles" (or the + and − buttons on the screen) changes how much of the country the map shows;
   every station in view is named.
+- **Power map**: "show the power map" puts up a map of every large power station and wind farm sized by its output,
+  the cables abroad, each region shaded by carbon intensity, and wind and cloud. Tap a station, cable or region for
+  detail; drag, or use + and − to zoom. "What are the biggest power stations running?" is answered from the same data.
 - **New views**: Claude writes one self-contained HTML page (`view_guide` tells it how), saves it, and looks at the
   result with `preview`, a photograph of the screen. A custom view cannot affect the built-in ones, keeps its previous
   version, and can be deleted.
@@ -100,6 +103,16 @@ well): the display asks for it on the same connection, and gives up for half a d
 movements are never lost over it. `/api/steam` reports `latePlans` (subscribed, messages seen). Until a late plan
 has been received, such a train shows where it last reported and the way it has come, and cannot be followed.
 
+## Power map
+
+Station and wind farm figures are what each unit has told the system operator it plans to produce, adjusted by any
+instruction the control room has since given it. Metered output per unit is only published days later, so this is the
+nearest thing to live; wind farms in particular can differ from their plan. Small sites that are not in the balancing
+market (most solar, small wind) are not on the map. A ringed wind farm has been told to turn down.
+
+`server/data/plants.json` and `server/data/regions.json` are built by `node scripts/build-power.mjs`. About a sixth of
+output comes from units the station list does not place; newer large sites are added by hand in that script.
+
 ## Claude Desktop on the owner's computer
 
     npx @anthropic-ai/mcpb pack extension dist/gridboard.mcpb
@@ -116,11 +129,12 @@ its stops. The public OpenStreetMap query servers are often busy; the script ret
 
 ## Data
 
-Elexon BMRS (generation by fuel, interconnectors, frequency), NESO Carbon Intensity, Sheffield Solar PV_Live,
+Elexon BMRS (generation by fuel, interconnectors, frequency, each unit's planned output and instructions),
+Power Station Dictionary (station positions, MIT), NESO licence area outlines (NESO Open Data Licence), NESO Carbon Intensity, Sheffield Solar PV_Live,
 Open-Meteo, National Rail Darwin via the Rail Data Marketplace, Network Rail open data (TRUST train movements),
 NaPTAN station positions (OGL), OpenStreetMap railway lines (ODbL). Attribution is shown on screen.
 
 ## Not built yet
 
-The map layers of the stream this is modelled on (power cuts, wind-farm output and curtailment, weather overlays),
+Power cuts on the power map (each of the six network operators publishes its own feed),
 the generative music, a physical button, an ESP32 side gadget.

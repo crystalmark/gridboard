@@ -198,3 +198,18 @@ test('map layer setting', () => {
   assert.equal(mergeConfig(DEFAULT_CONFIG, { mapLayer: 'terrain' }).config.mapLayer, 'terrain');
   assert.ok(mergeConfig(DEFAULT_CONFIG, { mapLayer: 'moon' }).error);
 });
+
+import { settlement, levelAt, plantOutput, PLANTS, REGIONS } from '../server/power.js';
+test('power map: settlement periods, levels, instructions and the reference files', () => {
+  assert.deepEqual(settlement(new Date('2026-12-20T19:05:00Z')), { date: '2026-12-20', period: 39 });
+  assert.deepEqual(settlement(new Date('2026-07-01T23:40:00Z')), { date: '2026-07-02', period: 2 }); // summer time
+  const row = (u, from, to, a, b, n) => ({ nationalGridBmUnit: u, timeFrom: from, timeTo: to, levelFrom: a, levelTo: b, acceptanceNumber: n });
+  assert.equal(levelAt([row('X', '2026-12-20T19:00:00Z', '2026-12-20T19:30:00Z', 100, 200)], Date.parse('2026-12-20T19:15:00Z')), 150);
+  const wind = PLANTS.findIndex((p) => p.fuel === 'wind'), u = PLANTS[wind].units[0], t = Date.parse('2026-12-20T19:10:00Z');
+  const plan = [row(u, '2026-12-20T19:00:00Z', '2026-12-20T19:30:00Z', 80, 80)];
+  assert.equal(plantOutput(plan, [], t)[wind].mw, 80);
+  const told = plantOutput(plan, [row(u, '2026-12-20T19:05:00Z', '2026-12-20T19:20:00Z', 30, 30, 2), row(u, '2026-12-20T19:05:00Z', '2026-12-20T19:20:00Z', 60, 60, 1)], t)[wind];
+  assert.equal(told.mw, 30); assert.equal(told.cut, 50); // the newest instruction wins
+  assert.equal(REGIONS.length, 14); assert.ok(REGIONS.every((r) => r.rings.length && r.name));
+  assert.ok(PLANTS.length > 150 && PLANTS.every((p) => p.lat > 49 && p.lat < 61.5 && p.lon > -9 && p.lon < 3 && p.units.length));
+});

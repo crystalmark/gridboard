@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.js';
 import { gridSnapshot, frequency } from './sources.js';
+import { powerSnapshot, plantDetail, REGIONS } from './power.js';
 import { departures } from './trains.js';
 import { findStation } from './stations.js';
 import { handleMcp } from './mcp.js';
@@ -168,6 +169,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/grid') return json(res, 200, await gridSnapshot(s.config));
     if (p === '/api/freq') return json(res, 200, await frequency());
+    if (p === '/api/power') return json(res, 200, await powerSnapshot());
+    if (p === '/api/power/regions') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=86400' }); return res.end(JSON.stringify(REGIONS.map((r) => ({ id: r.id, rings: r.rings })))); }
+    if (p === '/api/power/plant') { const d = await plantDetail(Number(url.searchParams.get('i'))); return d ? json(res, 200, d) : json(res, 404, { error: 'No such station.' }); }
     if (p === '/api/trains') {
       const pick = (q, fallback) => (q ? findStation(q).station || fallback : fallback);
       const rows = Math.min(10, Math.max(1, Number(url.searchParams.get('rows')) || s.config.trainRows));

@@ -1,5 +1,5 @@
 // Logic shared by the display (browser) and the server/tests (Node): defaults, validation and "which view now?".
-export const VIEWS = ['grid', 'trains', 'steam', 'follow'];
+export const VIEWS = ['grid', 'power', 'trains', 'steam', 'follow'];
 export const PANELS = ['mix', 'frequency', 'carbon', 'interconnectors', 'history', 'weather'];
 export const THEMES = ['dark', 'light', 'amber'];
 export const ORIENTATIONS = ['landscape', 'portrait', 'landscape-flipped', 'portrait-flipped'];
