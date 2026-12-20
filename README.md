@@ -142,7 +142,32 @@ Power Station Dictionary (station positions, MIT), NESO licence area outlines (N
 Open-Meteo, National Rail Darwin via the Rail Data Marketplace, Network Rail open data (TRUST train movements),
 NaPTAN station positions (OGL), OpenStreetMap railway lines (ODbL). Attribution is shown on screen.
 
+## A first project for the owner: power cuts
+
+The stream this display is modelled on shows homes without power: a national count, a list by region and dots on
+the map. It is not built here, and it is a good first thing to ask Claude for, as a custom view ("add a power cuts
+view: homes without power near Skipton and across the north, as a list and a map").
+
+Each of the six network operators publishes its own feed. Checked on 20 December 2026:
+
+| Operator | Covers | Feed | Usable from a custom view |
+|---|---|---|---|
+| Northern Powergrid | Yorkshire (Skipton), North East | `northernpowergrid.opendatasoft.com`, dataset `live-power-cuts-data` | Yes: no key, about 600 records, each with place, postcode, position, homes affected, reason, estimated restoration |
+| UK Power Networks | London, East, South East | `ukpowernetworks.opendatasoft.com`, dataset `ukpn-live-faults` | Yes: no key |
+| Electricity North West | North West | `electricitynorthwest.opendatasoft.com`, dataset `live_incidents` | No: needs a free account and key |
+| SP Energy Networks | South Scotland, North Wales, Merseyside | `spenergynetworks.opendatasoft.com`, dataset `distribution-network-live-outages` | No: needs a free account and key |
+| National Grid Electricity Distribution | Midlands, South West, South Wales | `connecteddata.nationalgrid.co.uk`, dataset `live-power-cuts` | Not checked: probably needs a free token |
+| SSEN | North Scotland, Southern England | `data.ssen.co.uk` | Not checked |
+
+The first four share one way of asking: `https://<portal>/api/explore/v2.1/catalog/datasets/<dataset>/records?limit=100`.
+
+- **Start with Northern Powergrid and UK Power Networks.** A custom view can read both directly, which already gives
+  the local picture and a fair part of England. `/api/power/regions` gives the region outlines for a map.
+- **The other four need a key**, and a custom view must not hold one. They belong in the display's own code
+  (a `server/powercuts.js` beside `server/power.js`, keys entered on the setup page as the rail ones are), sent with
+  `pi/push.sh`. Until then the view should say which regions it covers so a blank area is not read as "no cuts".
+- A national "homes without power" total needs all six; with two it is a partial figure and should be labelled so.
+
 ## Not built yet
 
-Power cuts on the power map (each of the six network operators publishes its own feed),
-the generative music, a physical button, an ESP32 side gadget.
+Power cuts (see above), the generative music, a physical button, an ESP32 side gadget.
