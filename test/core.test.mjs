@@ -119,7 +119,7 @@ test('national picture: TRUST messages and the summary', () => {
   const trains = [...Array(5)].map(() => ({ lat: 53.8, lon: -1.55, late: 20, freight: false }));
   const s = summarise([...trains, { lat: 51.5, lon: -0.1, late: 0, freight: false }, { lat: 51.5, lon: -0.1, late: 0, freight: true }], { cancelledToday: 3, seenToday: 100, series: [], sample: false });
   assert.equal(s.stats.moving, 7); assert.equal(s.stats.passenger, 6); assert.equal(s.stats.late15, 5); assert.equal(s.stats.onTimePct, 17); assert.equal(s.stats.cancelledPct, 3);
-  assert.equal(s.disruption.where, 'Leeds'); assert.deepEqual(s.trains.at(-1), [51.5, -0.1, 3]);
+  assert.equal(s.disruption.where, 'Leeds'); assert.deepEqual(s.trains.at(-1), [51.5, -0.1, 3, 51.5, -0.1, null]);
 });
 
 import { openSecrets, secret, saveSecrets, clearSecrets } from '../server/secrets.js';
@@ -221,4 +221,39 @@ test('embedded wind is added to wind and to demand', () => {
   assert.equal(full.mix.find((m) => m.key === 'wind').mw, 11100); assert.equal(full.totalMw - plain.totalMw, 2100);
   const at = new Map([[Date.parse('2026-12-20T19:30:00Z'), 1993]]); // stamped at the half hour's end
   assert.equal(embeddedAt(at, '2026-12-20T19:05:00Z'), 1993); assert.equal(embeddedAt(at, '2026-12-20T19:30:00Z'), 0); assert.equal(embeddedAt(undefined, Date.now()), 0);
+});
+
+import { gzipSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { readSchedules, findSchedule, _index } from '../server/schedule.js';
+import { whereIs, trainById, trainJourney } from '../server/national.js';
+test('moving trains: every timetable is kept, and a train runs along its own between reports', async () => {
+  const loc = (type, tiploc, extra) => ({ location_type: type, tiploc_code: tiploc, ...extra });
+  const sch = (uid, head, from, to, locs, stp = 'P') => JSON.stringify({ JsonScheduleV1: { CIF_train_uid: uid, CIF_stp_indicator: stp, schedule_start_date: from, schedule_end_date: to, schedule_days_runs: '1111111', atoc_code: 'NT', transaction_type: 'Create', schedule_segment: { signalling_id: head, schedule_location: locs } } });
+  const run = [loc('LO', 'SKPT', { departure: '1000' }), loc('LI', 'KEIGHLY', { arrival: '1010', departure: '1011' }), loc('LT', 'LEEDS', { arrival: '1030' })];
+  const file = [sch('A1', '2H45', '2026-12-14', '2026-12-26', run), sch('A2', '2H45', '2026-06-01', '2026-06-30', run), sch('A3', '2H45', '2026-12-14', '2026-12-26', run.map((l, i) => ({ ...l, ...(i ? {} : { departure: '1600' }) }))), sch('A4', '1Z52', '2026-12-14', '2026-12-26', run)].join('\n');
+  const { list, all } = await readSchedules(Readable.from([gzipSync(file)]), ['2026-12-19']);
+  assert.deepEqual(all.map((r) => r.uid).sort(), ['A1', 'A3', 'A4'], 'a train for another month is passed over');
+  assert.deepEqual(list.map((r) => r.uid), ['A4'], 'the specials are still kept in full');
+  sched.all = all; _index();
+  const ten = Date.UTC(2026, 11, 19, 10, 0);
+  assert.equal(findSchedule({ uid: null, headcode: '2H45', tiploc: 'SKPT', at: ten + 4 * 60e3 }).uid, 'A1', 'by headcode, the one due there then');
+  assert.equal(findSchedule({ uid: null, headcode: '2H45', tiploc: 'SKPT', at: ten + 3 * 3600e3 }), null, 'not one hours away');
+  assert.equal(findSchedule({ uid: 'A3', headcode: '2H45', tiploc: 'KEIGHLY', at: ten + 11 * 60e3 }).uid, 'A3', 'by schedule number when the feed gave one');
+  // The live feed reports it leaving Skipton 5 minutes late, then arriving at Keighley.
+  const geo = (name) => { const p = findSchedule({ uid: 'A1', tiploc: 'SKPT', at: ten }).route.find((x) => x.name === name); return [name, name, p.lat, p.lon]; };
+  const st = { trains: new Map(), stanox: new Map([['1', ['SKPT', ...geo('Skipton').slice(1)]], ['2', ['KEIGHLY', ...geo('Keighley').slice(1)]]]), cancelled: new Set(), seen: new Set(), match: findSchedule };
+  const mv = (stanox, type, at) => applyTrust(st, { header: { msg_type: '0003' }, body: { train_id: '172H45MK19', loc_stanox: stanox, event_type: type, variation_status: 'LATE', timetable_variation: '5', train_terminated: 'false' } }, at);
+  const left = ten + 5 * 60e3; mv('1', 'DEPARTURE', left);
+  const t = () => st.trains.get('172H45MK19'), sk = geo('Skipton'), ke = geo('Keighley');
+  assert.equal(t().plan.uid, 'A1');
+  assert.deepEqual(whereIs(t(), left), { lat: sk[2], lon: sk[3] });
+  const half = whereIs(t(), left + 5.5 * 60e3); // half of the eleven minutes to Keighley
+  assert.ok(Math.abs(half.lat - (sk[2] + ke[2]) / 2) < 1e-9 && Math.abs(half.lon - (sk[3] + ke[3]) / 2) < 1e-9);
+  const far = whereIs(t(), left + 60 * 60e3), cap = whereIs(t(), left + 10 * 60e3);
+  assert.deepEqual(far, cap, 'with no further report it runs on ten minutes and no more');
+  mv('2', 'ARRIVAL', left + 10 * 60e3);
+  assert.deepEqual(whereIs(t(), left + 12 * 60e3), { lat: ke[2], lon: ke[3] }, 'arrived: it waits at the platform');
+  mv('2', 'DEPARTURE', left + 12 * 60e3);
+  assert.notDeepEqual(whereIs(t(), left + 14 * 60e3), { lat: ke[2], lon: ke[3] }, 'and sets off when it reports leaving');
 });

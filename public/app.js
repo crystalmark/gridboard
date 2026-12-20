@@ -263,6 +263,14 @@ function drawTiles(c, cv, mid, kx, ky, w, h) {
 }
 const where = {}; // for each map, how places turn into points on the screen: used to work out what a finger landed on
 const DOT = ['#3ddc84', '#ffb648', '#ff5d5d', '#b18cff', '#ff5d5d', '#ffc928']; // the last is a steam or special train
+// The train map's own + and −: closer in on what is in the middle, back out again by itself after a pause.
+let tzoom = 1, tzoomBack = null;
+function zoomTrains(by) {
+  tzoom = Math.min(16, Math.max(1, tzoom * by)); clearTimeout(tzoomBack);
+  if (tzoom > 1) { tzoomBack = setTimeout(() => { tzoom = 1; drawMap(); }, 2 * 60e3); override = { view: 'trains', until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; }
+  drawMap();
+}
+$('t-in').addEventListener('click', () => zoomTrains(2)); $('t-out').addEventListener('click', () => zoomTrains(0.5));
 function drawMap() {
   const cv = $('map'); if (!rail || !backdrop || shown !== 'trains') return;
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
@@ -270,7 +278,7 @@ function drawMap() {
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const u = w / 432; // one unit is one pixel on the Pi's screen
   const britain = config.mapArea === 'britain';
-  const mid = shifted('map', britain ? { lat: 54.6, lon: -3.2 } : rail.centre), halfKm = britain ? 560 : 85; // half the height shown
+  const mid = shifted('map', britain ? { lat: 54.6, lon: -3.2 } : rail.centre), halfKm = (britain ? 560 : 85) / tzoom; // half the height shown
   const k = h / 2 / halfKm, kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k;
   const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
   const inside = (x, y) => x > -5 && x < w + 5 && y > -5 && y < h + 5;
@@ -282,33 +290,60 @@ function drawMap() {
   const sr = (britain ? 0.8 : 1.6) * u;
   for (const [lat, lon] of backdrop.stations) { const x = X(lon), y = Y(lat); if (inside(x, y)) { c.beginPath(); c.arc(x, y, sr, 0, 7); c.fill(); } }
   c.globalAlpha = 1;
-  const r = (britain ? 1.7 : 4.2) * u;
-  for (const pass of [0, 3, 1, 2, 5]) for (const [lat, lon, code] of rail.trains) { // the late ones, then the specials, are drawn last, on top
-    if (code !== pass) continue;
-    const x = X(lon), y = Y(lat); if (!inside(x, y)) continue;
-    c.fillStyle = DOT[code]; c.shadowColor = DOT[code]; c.shadowBlur = r * 1.5; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
-    if (code === 5) { c.shadowBlur = 0; c.strokeStyle = DOT[5]; c.lineWidth = 1.5 * u; c.beginPath(); c.arc(x, y, r * 2 + 2 * u, 0, 7); c.stroke(); }
-    if (code === 2 && !britain) { c.shadowBlur = 0; c.strokeStyle = DOT[2]; c.globalAlpha = 0.45; c.lineWidth = u; c.beginPath(); c.arc(x, y, r * 2.3, 0, 7); c.stroke(); c.globalAlpha = 1; }
-  }
-  c.shadowBlur = 0;
-  if (picked) { c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.beginPath(); c.arc(X(picked.lon), Y(picked.lat), r + 7 * u, 0, 7); c.stroke(); } // the train a finger chose
+  Object.assign(where.map, { u, r: (britain ? 1.7 : 4.2) * u, britain, w, h });
   c.font = `600 ${12 * u}px system-ui, sans-serif`; c.textBaseline = 'middle';
   const placed = [];
   const home = norm(config.station.name);
-  for (const l of [...backdrop.labels].sort((a, b) => (norm(b.name) === home) - (norm(a.name) === home))) {
+  // Zoomed in, every station in view is a candidate for a name, the usual ones first; names that would overlap are left out.
+  const close = tzoom >= (britain ? 8 : 2), more = close ? backdrop.stations.filter(([la, lo, n]) => n && inside(X(lo), Y(la))).map(([lat, lon, name]) => ({ name, lat, lon })) : [];
+  for (const l of [...[...backdrop.labels].sort((a, b) => (norm(b.name) === home) - (norm(a.name) === home)), ...more]) {
     const x = X(l.lon), y = Y(l.lat), name = l.name.replace(/ (Piccadilly|New Street|Kings Cross|Central|Temple Meads|Lime Street|Forster Square|North|Westgate|St Davids|Manchester Road)$/, '');
     const tw = c.measureText(name).width; if (!inside(x, y) || x + tw + 8 * u > w || y < 14 * u || y > h - 22 * u) continue;
-    if (britain && !['Leeds', 'London', 'Edinburgh', 'Glasgow', 'Manchester', 'Birmingham', 'Cardiff', 'Newcastle', 'Bristol', 'Inverness', 'Aberdeen', 'Norwich', 'Plymouth', 'Carlisle', 'Skipton'].includes(name) && norm(l.name) !== home) continue;
+    if (britain && tzoom < 4 && !['Leeds', 'London', 'Edinburgh', 'Glasgow', 'Manchester', 'Birmingham', 'Cardiff', 'Newcastle', 'Bristol', 'Inverness', 'Aberdeen', 'Norwich', 'Plymouth', 'Carlisle', 'Skipton'].includes(name) && norm(l.name) !== home) continue;
     if (placed.some((q) => Math.abs(q.y - y) < 13 * u && x < q.x + q.tw + 10 * u && q.x < x + tw + 10 * u)) continue;
     placed.push({ x, y, tw });
     c.fillStyle = css('--bg'); c.globalAlpha = 0.6; c.fillRect(x + 5 * u, y - 7 * u, tw + 4 * u, 14 * u); c.globalAlpha = 1;
     c.fillStyle = norm(l.name) === home ? css('--accent') : css('--text'); c.fillText(name, x + 7 * u, y);
   }
+  drawDots();
 }
+// The trains, on a layer of their own above the map, so they can be moved several times a second without drawing
+// the map again. Each comes with where it is and where it will be 40 seconds on: the dot slides between the two.
+let railAt = 0;
+const dotAt = (t, now) => { const f = Math.min(1.5, Math.max(0, (now - railAt) / 40e3)); return [t[0] + ((t[3] ?? t[0]) - t[0]) * f, t[1] + ((t[4] ?? t[1]) - t[1]) * f]; };
+const sprites = new Map();
+// A glowing dot, drawn once per colour and size and then stamped: far cheaper than a thousand soft-edged circles.
+function sprite(code, r, dpr) {
+  const key = `${code}|${r.toFixed(2)}|${dpr}`; if (sprites.has(key)) return sprites.get(key);
+  if (sprites.size > 40) sprites.clear();
+  const half = Math.ceil(r * 2.6), cv = document.createElement('canvas'); cv.width = cv.height = Math.ceil(half * 2 * dpr);
+  const c = cv.getContext('2d'); c.scale(dpr, dpr); c.fillStyle = c.shadowColor = DOT[code]; c.shadowBlur = r * 1.5; c.beginPath(); c.arc(half, half, r, 0, 7); c.fill();
+  sprites.set(key, { cv, half }); return sprites.get(key);
+}
+function drawDots() {
+  const cv = $('map-dots'), m = where.map; if (!rail || !m?.r || shown !== 'trains') return;
+  const { X, Y, u, r, britain, w, h } = m, dpr = devicePixelRatio || 1, now = Date.now();
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  let ring = picked && !picked.id ? picked : null;
+  for (const pass of [0, 3, 1, 2, 5]) for (const t of rail.trains) { // the late ones, then the specials, are drawn last, on top
+    const code = t[2]; if (code !== pass) continue;
+    const [lat, lon] = dotAt(t, now), x = X(lon), y = Y(lat);
+    if (picked?.id && picked.id === t[5]) ring = { lat, lon };
+    if (x < -5 || x > w + 5 || y < -5 || y > h + 5) continue;
+    const s = sprite(code, r, dpr); c.drawImage(s.cv, x - s.half, y - s.half, s.half * 2, s.half * 2);
+    if (code === 5) { c.strokeStyle = DOT[5]; c.lineWidth = 1.5 * u; c.beginPath(); c.arc(x, y, r * 2 + 2 * u, 0, 7); c.stroke(); }
+    if (code === 2 && !britain) { c.strokeStyle = DOT[2]; c.globalAlpha = 0.45; c.lineWidth = u; c.beginPath(); c.arc(x, y, r * 2.3, 0, 7); c.stroke(); c.globalAlpha = 1; }
+  }
+  if (ring) { c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.beginPath(); c.arc(X(ring.lon), Y(ring.lat), r + 7 * u, 0, 7); c.stroke(); } // the train a finger chose
+}
+// Twice a second is smooth enough across a county; zoomed right in, where a train covers real distance on screen, four times.
+let dotBeat = 0;
+setInterval(() => { if (shown === 'trains' && (tzoom >= 4 || dotBeat++ % 2 === 0)) drawDots(); }, 250);
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 async function loadRail() {
   if (!config || shown !== 'trains') return;
-  try { backdrop ||= await getJson('api/rail/stations'); rail = await track('rail', getJson('api/rail')); } catch { return; }
+  try { backdrop ||= await getJson('api/rail/stations'); rail = await track('rail', getJson('api/rail')); railAt = Date.now() - (rail.age || 0); } catch { return; }
   railSample = !!rail.sample; sampleNote();
   const s = rail.stats, n = (v) => (v == null ? '–' : v.toLocaleString('en-GB'));
   $('s-moving').textContent = n(s.moving);
@@ -370,7 +405,7 @@ function drawFollow() {
   const t = follow.train, now = Date.now() + followSkew;
   $('f-sample').hidden = !follow.sample;
   if (!t) {
-    $('f-title').textContent = follow.charter ? 'Steam train' : `${follow.from.name} to ${follow.to.name}`; $('f-where').textContent = follow.charter ? follow.error : follow.error ? 'Departures unavailable' : 'Awaiting next departure'; $('f-next').textContent = '';
+    $('f-title').textContent = follow.charter ? 'Steam train' : follow.live ? 'Train' : `${follow.from.name} to ${follow.to.name}`; $('f-where').textContent = follow.charter || follow.live ? follow.error : follow.error ? 'Departures unavailable' : 'Awaiting next departure'; $('f-next').textContent = '';
     $('f-tag').hidden = true; $('f-stop').textContent = '–'; $('f-count').textContent = ''; $('f-calls').innerHTML = ''; $('f-after').textContent = '';
     return;
   }
@@ -451,12 +486,17 @@ function openSheet(html) {
   clearTimeout(sheetTimer); sheetTimer = setTimeout(closeSheet, 60_000);
   override = { view: shown, until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; // stay on this view meanwhile
 }
-function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (picked) { picked = null; drawMap(); } if (pickedPlant != null) { pickedPlant = null; drawPower(); } }
+function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (picked) { picked = null; drawDots(); } if (pickedPlant != null) { pickedPlant = null; drawPower(); } }
 async function act(what) {
   let r; try { r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = null; }
   if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'Change on the display or via Claude.')}</p>`); return; }
   if (['theme', 'textSize', 'turn'].includes(what.do)) { const view = shown; await pollConfig(); override = { view, until: Date.now() + 2 * 60e3 }; tick(); settingsSheet(); return; } // stay on the sheet to see the change
-  closeSheet(); if (what.do !== 'mapArea' && what.do !== 'mapLayer') override = null; pollConfig();
+  closeSheet();
+  // Following (or stopping) changes the view, and a new board station is shown on the Trains screen; everything else
+  // is a change to the screen being looked at, which stays up.
+  const view = what.do === 'station' ? 'trains' : shown, moves = what.do === 'follow' || what.do === 'followTrain' || what.do === 'unfollow';
+  await pollConfig(); override = moves ? null : { view, until: Date.now() + 10 * 60e3 }; tick();
+  if (what.do === 'station') loadTrains();
 }
 // Settings: a tap on the clock. Theme, text size, which way up the screen is, and the way into setup.
 const TURNS = { landscape: 'Landscape', portrait: 'Portrait', 'landscape-flipped': 'Landscape, flipped', 'portrait-flipped': 'Portrait, flipped' };
@@ -465,8 +505,13 @@ function settingsSheet() {
   openSheet(`<h1>Settings</h1>
     <p class="dim">Theme</p><div class="sheet-actions">${THEMES.map((t) => pick(t[0].toUpperCase() + t.slice(1), { do: 'theme', theme: t }, config.theme === t)).join('')}</div>
     <p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div>
-    <p class="dim">Screen · ${TURNS[config.orientation] || 'Landscape'}</p><div class="sheet-actions">${actBtn('Turn ↻', { do: 'turn' })}<button id="open-setup">Wifi and accounts</button></div>`);
+    <p class="dim">Screen · ${TURNS[config.orientation] || 'Landscape'}</p><div class="sheet-actions">${actBtn('Turn ↻', { do: 'turn' })}<button id="open-setup">Wifi and accounts</button></div>
+    <p class="dim">Claude extension</p><p id="set-claude" class="keyline">${claudeLine()}</p>`);
+  // The address and key Claude Desktop asks for. Only the display's own screen is told them.
+  getJson('api/setup').then((j) => { claudeInfo = j.claude || null; const el = $('set-claude'); if (el) el.innerHTML = claudeLine(); }, () => {});
 }
+let claudeInfo = null;
+const claudeLine = () => (!claudeInfo ? '…' : claudeInfo.key ? `Address <code>${esc(claudeInfo.address)}</code> · Key <code>${esc(claudeInfo.key)}</code>` : 'No key set on this machine');
 // The two quick buttons beside the clock: next theme, and a quarter turn of the screen.
 async function quick(what) {
   const view = shown; try { await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) }); } catch { return; }
@@ -498,15 +543,19 @@ async function openStation(name) {
   openSheet(`<h1>${esc(st.name)}<small>${esc(st.crs || '')}</small></h1><p class="dim">Departures${sampleBadge(b?.sample)}</p>${rows}${steamLines}
     ${d.local ? `<div class="sheet-actions">${st.crs && !d.home ? actBtn('Set as board station', { do: 'station', name: st.name }, 'main') : ''}${actBtn('Steam alerts here', { do: 'steamSite', name: st.name })}</div>` : ''}`);
 }
-async function openTrain(lat, lon) {
-  let t; try { t = await getJson(`api/rail/train?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`); } catch { return; }
-  picked = { lat: t.lat, lon: t.lon }; drawMap();
+// A train on the map: a live one is asked for by its id, a sample one by where it is.
+async function openTrain(dot) {
+  const [lat, lon] = dotAt(dot, Date.now());
+  let t; try { t = await getJson(dot[5] ? `api/rail/train?id=${encodeURIComponent(dot[5])}` : `api/rail/train?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`); } catch { if (dot[5]) openSheet('<h1>Train</h1><p class="dim">No longer reporting</p>'); return; }
+  picked = { id: t.id || null, lat: t.lat, lon: t.lon }; drawDots();
   const kind = { passenger: 'Passenger', freight: 'Freight', special: 'Special' }[t.kind];
   const seen = t.reportedMinAgo == null ? '' : t.reportedMinAgo < 1 ? ' · now' : ` · ${t.reportedMinAgo} min ago`;
   openSheet(`<h1>${esc(t.headcode || kind)}${t.headcode ? `<small>${kind}</small>` : ''}${sampleBadge(t.sample)}</h1>
-    <p>${t.sample ? 'At' : 'Last report'} <b>${esc(t.place || 'Unknown')}</b>${seen}</p>
-    <p class="${t.lateMin >= 5 ? '' : 'dim'}">${t.lateMin >= 1 ? `<b>${t.lateMin} min late</b>` : 'On time'}${t.trainsHere > 1 ? ` · ${t.trainsHere} trains here` : ''}</p>
-    ${t.place ? `<div class="sheet-actions"><button class="main" data-station="${esc(t.place)}">${esc(t.place)} station ›</button></div>` : ''}`);
+    ${t.from ? `<p><b>${esc(t.departs)} ${esc(t.from)} to ${esc(t.to)}</b>${t.operator ? ` · ${esc(t.operator)}` : ''}</p>` : ''}
+    <p>${t.sample ? 'Near' : 'Last report'} <b>${esc(t.place || 'Unknown')}</b>${seen}</p>
+    <p class="${t.lateMin >= 5 ? '' : 'dim'}">${t.lateMin >= 1 ? `<b>${t.lateMin} min late</b>` : 'On time'}${t.next ? ` · next ${esc(t.next.name)} ${esc(t.next.at)}` : ''}</p>
+    <div class="sheet-actions">${t.canFollow ? actBtn('Follow ›', { do: 'followTrain', id: t.id }, 'main') : ''}${t.place ? `<button${t.canFollow ? '' : ' class="main"'} data-station="${esc(t.place)}">${esc(t.place)} station ›</button>` : ''}</div>
+    ${t.sample || t.canFollow ? '' : '<p class="dim">Timetable not known · cannot follow</p>'}`);
 }
 // What is under a finger on a map: the nearest of a list of [lat, lon, …] within reach pixels.
 function nearest(m, list, x, y, reach) {
@@ -517,7 +566,11 @@ for (const id of ['map', 'fmap', 'smap']) $(id).addEventListener('click', (e) =>
   const m = where[id]; if (!m || !backdrop || Date.now() - lastDrag < 400) return;
   const box = e.currentTarget.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, reach = Math.max(22, box.height / 22);
   if (id === 'smap' && steam) { const c = nearest(m, steam.charters.filter((c) => c.state !== 'unseen').map((c) => [c.lat, c.lon, c]), x, y, reach * 1.3); if (c) return tapCharter(c[2]); }
-  if (id === 'map' && rail) { const t = nearest(m, rail.trains, x, y, reach); if (t) return openTrain(t[0], t[1]); }
+  if (id === 'fmap' && follow?.train) { // the train itself: its own sheet
+    const p = trainAt(follow.train.calls, Date.now() + followSkew);
+    if (p && Math.hypot(m.X(p.lon) - x, m.Y(p.lat) - y) < reach * 1.5) return $('f-tag').click();
+  }
+  if (id === 'map' && rail) { const now = Date.now(), t = nearest(m, rail.trains.map((d) => [...dotAt(d, now), d]), x, y, reach); if (t) return openTrain(t[2]); }
   const s = nearest(m, [...(m.extra || []).map((c) => [c.lat, c.lon, c.name]), ...backdrop.stations], x, y, reach * 1.2);
   if (s) openStation(s[2]);
 });
@@ -543,7 +596,7 @@ $('rows').addEventListener('click', (e) => {
     ${s.status === 'cancelled' ? '' : `<div class="sheet-actions">${actBtn('Follow', { do: 'follow', from: boardData.station.name, to: s.destination }, 'main')}</div>`}`);
 });
 $('stn').addEventListener('click', () => openStation($('stn').textContent));
-$('map-area').addEventListener('click', () => act({ do: 'mapArea' }));
+$('map-area').addEventListener('click', () => { tzoom = 1; act({ do: 'mapArea' }); });
 // Follow screen: a stop in the list opens its station; the train's own tag offers to stop following.
 $('f-calls').addEventListener('click', (e) => { const n = e.target.closest('[data-station]')?.dataset.station; if (n) openStation(n); });
 $('f-tag').addEventListener('click', () => openSheet(`<h1>${esc($('f-title').textContent)}</h1><p>${esc($('f-where').textContent)}</p><p class="dim">${esc($('f-next').textContent)}</p><div class="sheet-actions">${actBtn('Stop following', { do: 'unfollow' }, 'main')}</div>`));

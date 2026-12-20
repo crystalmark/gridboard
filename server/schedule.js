@@ -1,7 +1,9 @@
-// Network Rail's SCHEDULE feed: the planned route and times of every train. Only the specials are kept (headcodes
-// with a Z: 1Z charters, 5Z their empty coaches, 0Z engines on their own), which is what lets a live steam train
-// be followed and its passing time worked out. The whole day's file is fetched once a day with the same login as
-// the train-movements feed (the account needs the SCHEDULE feed ticked) and read as it arrives, so memory stays small.
+// Network Rail's SCHEDULE feed: the planned route and times of every train. The specials (headcodes with a Z: 1Z
+// charters, 5Z their empty coaches, 0Z engines on their own) are kept in full, which is what lets a live steam train
+// be followed and its passing time worked out. Every other train running today or tomorrow is kept packed small (a
+// number per station passed), which is what lets the map move a train between reports and follow any one of them.
+// The whole day's file is fetched once a day with the same login as the train-movements feed (the account needs the
+// SCHEDULE feed ticked) and read as it arrives, so memory stays small.
 import { createGunzip } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
@@ -11,20 +13,27 @@ import { GEO } from './national.js';
 import { secret } from './secrets.js';
 
 const URL_FULL = 'https://publicdatafeeds.networkrail.co.uk/ntrod/CifFileAuthenticate?type=CIF_ALL_FULL_DAILY&day=toc-full';
-const byTiploc = new Map(GEO.map((g) => [g[0], g]));
+const byTiploc = new Map(GEO.map((g) => [g[0], g])), indexOf = new Map(GEO.map((g, i) => [g[0], i]));
 export const SPECIAL = /^[015]Z\d\d$/;
 const OPERATORS = { WR: 'West Coast Railways', LS: 'Locomotive Services', TY: 'Vintage Trains' };
 const london = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' });
 export const dayOf = (ms) => london.format(new Date(ms)); // 2026-12-19
 // Midnight in London on a date, as epoch ms.
-function midnight(date) { const guess = Date.parse(date + 'T00:00:00Z'); for (const off of [0, -3600e3]) if (new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(guess + off) === '00') return guess + off; return guess; }
+const midnights = new Map();
+function midnight(date) { if (!midnights.has(date)) { if (midnights.size > 20) midnights.clear(); midnights.set(date, midnightOf(date)); } return midnights.get(date); }
+function midnightOf(date) { const guess = Date.parse(date + 'T00:00:00Z'); for (const off of [0, -3600e3]) if (new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(guess + off) === '00') return guess + off; return guess; }
 const mins = (t) => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(2, 4)) + (t[4] === 'H' ? 0.5 : 0) : null);
 
-// One line of the file → a compact record, or null if it is not a special we can place on the map.
-export function parseSchedule(line) {
+// One station passed, as one number: which station, whether the train stops, and the time in half minutes from midnight.
+const pack = (route) => Int32Array.from(route, (p) => indexOf.get(p.c) * 16384 + (p.stop ? 8192 : 0) + Math.round(p.m * 2));
+const unpack = (pts, base) => Array.from(pts, (p) => { const g = GEO[Math.floor(p / 16384)]; return { name: g[1], lat: g[2], lon: g[3], stop: !!(p & 8192), t: base + (p & 8191) * 30e3 }; });
+
+// One line of the file → a compact record, or null if it is not a train we can place on the map (only the specials,
+// unless every train is asked for).
+export function parseSchedule(line, every = false) {
   const s = line.JsonScheduleV1; if (!s) return null;
   const seg = s.schedule_segment || {}, head = seg.signalling_id;
-  if (s.CIF_stp_indicator !== 'C' && !SPECIAL.test(head || '')) return null;
+  if (s.CIF_stp_indicator !== 'C' && !every && !SPECIAL.test(head || '')) return null;
   const rec = { uid: s.CIF_train_uid, stp: s.CIF_stp_indicator, from: s.schedule_start_date, to: s.schedule_end_date, days: s.schedule_days_runs, del: s.transaction_type === 'Delete' };
   if (rec.stp === 'C' || rec.del) return rec; // a cancellation (kept only if it is for a special we hold)
   let last = -1, add = 0; const route = [];
@@ -33,7 +42,7 @@ export function parseSchedule(line) {
     if (m + add < last - 600) add += 1440; // past midnight
     last = m + add; if (!g) continue;  // junctions and sidings have no place on the map
     const stop = l.location_type === 'LO' || l.location_type === 'LT' || !!(l.arrival && l.departure) && !l.pass;
-    route.push({ name: g[1], lat: g[2], lon: g[3], m: last, stop });
+    route.push({ name: g[1], lat: g[2], lon: g[3], m: last, stop, c: g[0] });
   }
   if (route.length < 2) return null;
   return { ...rec, headcode: head, atoc: s.atoc_code || null, route };
@@ -58,31 +67,59 @@ export function parseVstp(msg) {
 }
 const runsOn = (r, date) => r.from <= date && date <= r.to && r.days?.[(new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7] === '1';
 
-const state = { date: null, list: [], vstp: [], fetchedAt: 0, error: null, busy: false, dir: null };
-// Reads the day's file from a stream of gzipped lines; keeps the specials running on the dates given.
+const state = { date: null, list: [], vstp: [], all: [], byUid: new Map(), byHead: new Map(), fetchedAt: 0, error: null, busy: false, dir: null };
+// Reads the day's file from a stream of gzipped lines: the specials running on the dates given, in full (list), and
+// every train running on them, packed (all).
 export async function readSchedules(gzStream, dates) {
   const keep = new Map(), cancels = []; let lines = 0;
+  const first = dates.reduce((a, b) => (a < b ? a : b)), last = dates.reduce((a, b) => (a > b ? a : b));
+  const field = (text, name) => { const i = text.lastIndexOf(`"${name}":"`); return i < 0 ? '' : text.substr(i + name.length + 4, 10); };
   for await (const text of createInterface({ input: gzStream.pipe(createGunzip()), crlfDelay: Infinity })) {
     lines++;
-    if (!text.includes('JsonScheduleV1') || !(text.includes('"signalling_id":"0Z') || text.includes('"signalling_id":"1Z') || text.includes('"signalling_id":"5Z') || text.includes('"CIF_stp_indicator":"C"'))) continue;
-    let r; try { r = parseSchedule(JSON.parse(text)); } catch { continue; }
+    if (!text.includes('JsonScheduleV1')) continue;
+    // Most of the file is trains for other weeks: those are passed over without being taken apart.
+    const from = field(text, 'schedule_start_date'), to = field(text, 'schedule_end_date'); if (from && to && (from > last || to < first)) continue;
+    let r; try { r = parseSchedule(JSON.parse(text), true); } catch { continue; }
     if (!r || r.del) continue;
-    for (const d of dates) if (runsOn(r, d)) { if (r.stp === 'C') cancels.push(`${r.uid}|${d}`); else { const k = `${r.uid}|${d}`, old = keep.get(k); if (!old || r.stp < old.stp) keep.set(k, { ...r, date: d }); } }
+    for (const d of dates) if (runsOn(r, d)) {
+      const k = `${r.uid}|${d}`;
+      if (r.stp === 'C') cancels.push(k);
+      else { const old = keep.get(k); if (!old || r.stp < old.stp) keep.set(k, { uid: r.uid, stp: r.stp, headcode: r.headcode || '', atoc: r.atoc, date: d, pts: pack(r.route), ...(SPECIAL.test(r.headcode || '') ? { route: r.route.map(({ c, ...p }) => p) } : {}) }); }
+    }
   }
   for (const k of cancels) keep.delete(k);
-  return { lines, list: [...keep.values()].map(({ uid, headcode, atoc, route, date }) => ({ uid, headcode, atoc, route, date })) };
+  const all = [...keep.values()];
+  return { lines, list: all.filter((r) => r.route).map(({ uid, headcode, atoc, route, date }) => ({ uid, headcode, atoc, route, date })), all: all.map(({ uid, headcode, atoc, date, pts }) => ({ uid, headcode, atoc, date, pts })) };
+}
+// Every train is looked up by its schedule number (when the live feed has said which) or by its headcode.
+function index() {
+  state.byUid = new Map(); state.byHead = new Map();
+  for (const r of state.all) for (const [m, k] of [[state.byUid, r.uid], [state.byHead, r.headcode]]) { const l = m.get(k); if (l) l.push(r); else m.set(k, [r]); }
+}
+const ALL_FILE = 'schedules.json';
+const saveAll = () => { if (state.dir) try { writeFileSync(path.join(state.dir, ALL_FILE), JSON.stringify({ date: state.date, all: state.all.map((r) => [r.uid, r.headcode, r.atoc, r.date, Array.from(r.pts)]) })); } catch { /* kept in memory */ } };
+// The timetable of the train the live feed has just reported: by schedule number if known, else by headcode, and in
+// either case the one due at that station (tiploc) nearest the time it was due there. → { uid, headcode, atoc, route } or null.
+export function findSchedule({ uid, headcode, tiploc, at }) {
+  const gi = indexOf.get(tiploc), known = uid ? state.byUid.get(uid) : null; if (gi == null) return null;
+  let best = null;
+  for (const r of known || state.byHead.get(headcode) || []) { const base = midnight(r.date); for (const p of r.pts) if (Math.floor(p / 16384) === gi) { const d = Math.abs(base + (p & 8191) * 30e3 - at); if (!best || d < best.d) best = { d, r }; } }
+  if (!best || best.d > (known ? 120 : 20) * 60e3) return null; // a headcode alone is shared by trains elsewhere and at other times of day
+  const r = best.r; return { uid: r.uid, headcode: r.headcode, atoc: r.atoc, route: unpack(r.pts, midnight(r.date)) };
 }
 async function refresh() {
   const user = secret('NR_FEED_USER'), pass = secret('NR_FEED_PASS'); if (!user || !pass || state.busy) return;
-  state.busy = true;
+  state.busy = true; state.triedAt = Date.now();
   try {
     const today = dayOf(Date.now()), tomorrow = dayOf(Date.now() + 86400e3);
     const r = await fetch(URL_FULL, { headers: { authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') }, signal: AbortSignal.timeout(15 * 60e3) });
     if (!r.ok || !r.body) throw new Error(`Network Rail schedule answered ${r.status}`);
-    const { list, lines } = await readSchedules(Readable.fromWeb(r.body), [today, tomorrow]);
+    const { list, lines, all } = await readSchedules(Readable.fromWeb(r.body), [today, tomorrow]);
     if (lines < 1000) throw new Error('The schedule file was empty: is the SCHEDULE feed ticked on the Network Rail account?');
-    Object.assign(state, { date: today, list, fetchedAt: Date.now(), error: null });
-    save();
+    // Trains that set off before midnight are still running when the new file arrives: theirs are kept a day longer.
+    const yesterday = dayOf(Date.now() - 86400e3);
+    Object.assign(state, { date: today, list, all: [...state.all.filter((x) => x.date === yesterday), ...all], fetchedAt: Date.now(), error: null });
+    index(); save(); saveAll();
   } catch (e) { state.error = e.message; }
   state.busy = false;
 }
@@ -104,11 +141,12 @@ let timer = null;
 export function startSchedule(dataDir) {
   state.dir = dataDir;
   try { const f = path.join(dataDir, 'specials.json'); if (existsSync(f)) Object.assign(state, JSON.parse(readFileSync(f, 'utf8'))); } catch { /* fetched afresh */ }
+  try { const f = path.join(dataDir, ALL_FILE); if (existsSync(f)) { const j = JSON.parse(readFileSync(f, 'utf8')); if (j.date === state.date) { state.all = j.all.map(([uid, headcode, atoc, date, pts]) => ({ uid, headcode, atoc, date, pts: Int32Array.from(pts) })); index(); } } } catch { /* fetched afresh */ }
   const due = () => { const now = Date.now(), hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(now)); return state.date !== dayOf(now) ? (hour >= 3 || !state.date || now - state.fetchedAt > 30 * 3600e3) && now - state.fetchedAt > 3600e3 * (state.error ? 0.5 : 0) : false; };
-  const tick = () => { if (due() || (!state.list.length && !state.fetchedAt)) refresh(); };
+  const tick = () => { if (due() || (!state.list.length && !state.fetchedAt) || (!state.all.length && Date.now() - (state.triedAt || 0) > 30 * 60e3)) refresh(); };
   tick(); clearInterval(timer); timer = setInterval(tick, 20 * 60e3);
 }
-export const scheduleStatus = () => ({ date: state.date, specials: state.list.length, latePlans: state.vstp.length, fetchedAt: state.fetchedAt || null, error: state.error, busy: state.busy });
+export const scheduleStatus = () => ({ date: state.date, specials: state.list.length, trains: state.all.length, latePlans: state.vstp.length, fetchedAt: state.fetchedAt || null, error: state.error, busy: state.busy });
 // Today's specials with real clock times: [{ uid, headcode, operator, route:[{name,lat,lon,t,stop}] }].
 export function specialsToday(now = Date.now()) {
   const dates = [dayOf(now), dayOf(now - 86400e3)]; // one that set off before midnight is still running
@@ -117,3 +155,4 @@ export function specialsToday(now = Date.now()) {
     .filter((r) => r.route.at(-1).t > now - 30 * 60e3 && r.route[0].t < now + 20 * 3600e3);
 }
 export const _state = state;
+export const _index = index;

@@ -67,9 +67,10 @@
   <section id="view-trains" class="view" hidden>
     <div class="t-map card">
       <div id="disruption" hidden><b></b><span></span></div>
-      <canvas id="map"></canvas>
+      <canvas id="map"></canvas><canvas id="map-dots"></canvas>
       <div class="legend"><i style="background:#3ddc84"></i>On time <i style="background:#ffb648"></i>5+ <i style="background:#ff5d5d"></i>15+ min late <i style="background:#b18cff"></i>Freight</div>
       <button id="map-area" class="map-btn"></button>
+      <div class="zoom" id="t-zoom"><button id="t-in" aria-label="Zoom in">+</button><button id="t-out" aria-label="Zoom out">−</button></div>
     </div>
     <div class="t-side">
       <div class="board">

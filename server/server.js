@@ -12,10 +12,10 @@ import { departures } from './trains.js';
 import { findStation } from './stations.js';
 import { handleMcp } from './mcp.js';
 import { wifiStatus, wifiJoin } from './wifi.js';
-import { GEO, placeOf, stationNamed, trainNear, startNational, nationalSnapshot, onVstp, vstpStatus } from './national.js';
+import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nationalSnapshot, onVstp, vstpStatus, useSchedules } from './national.js';
 import { followSnapshot } from './follow.js';
 import { keepScreenTurned } from './screen.js';
-import { startSchedule, scheduleStatus, addVstp } from './schedule.js';
+import { startSchedule, scheduleStatus, addVstp, findSchedule } from './schedule.js';
 import { steamSnapshot, sampleCharters, liveCharters, approach } from './charters.js';
 import { ORIENTATIONS } from '../public/shared.js';
 import { openSecrets, secret, saveSecrets } from './secrets.js';
@@ -40,6 +40,7 @@ let vstpKept = false; // the first late plan after each start is kept as it arri
 onVstp((m) => { if (!vstpKept) { vstpKept = true; try { writeFileSync(path.join(DATA, 'vstp-example.json'), JSON.stringify(m, null, 1)); } catch { /* not needed */ } } addVstp(m); });
 startNational(DATA);
 startSchedule(DATA);
+useSchedules(findSchedule);
 keepScreenTurned(() => store.get().config.orientation);
 // Setup has been gone through (or skipped) once: the display no longer opens on it.
 const SETUP_FILE = path.join(DATA, 'setup.json');
@@ -146,6 +147,7 @@ const server = http.createServer(async (req, res) => {
       let patch = null, why = ''; const s = store.get();
       if (b.do === 'station') { const x = st(b.name); if (x) { patch = { station: x, destination: null }; why = `station ${x.name}`; } }
       if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow' }; why = `follow ${from.name} to ${to.name}`; } }
+      if (b.do === 'followTrain') { const t = trainById(String(b.id || '')); if (t?.canFollow) { patch = { follow: { train: t.id }, view: 'follow' }; why = `follow ${t.headcode}`; } }
       if (b.do === 'unfollow') { patch = { follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }; why = 'stop following'; }
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }
       if (b.do === 'mapLayer') { patch = { mapLayer: String(b.layer) }; why = 'map layer'; }
@@ -190,7 +192,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/follow') {
       const snap = await followSnapshot(s.config);
       // A steam train that has finished its run: go back to the usual views instead of sitting on an empty map.
-      if (snap.charter && !snap.train) store.update({ follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }, 'steam train finished');
+      if ((snap.charter || snap.live) && !snap.train) store.update({ follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }, 'steam train finished');
       return json(res, 200, snap);
     }
     if (p === '/api/station') { // one station's page: its departures, and any steam due past
@@ -203,7 +205,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { station: x, home: s.config.station.crs === x.crs, local: isLoopback(req), board, steam, steamSample: snapS.sample });
     }
     if (p === '/api/rail/train') {
-      const t = trainNear(Number(url.searchParams.get('lat')), Number(url.searchParams.get('lon')));
+      const id = url.searchParams.get('id'), t = id ? trainById(id) : trainNear(Number(url.searchParams.get('lat')), Number(url.searchParams.get('lon')));
       return t ? json(res, 200, t) : json(res, 404, { error: 'no train there' });
     }
     if (p === '/api/steam') return json(res, 200, { ...steamSnapshot(s.config), latePlans: vstpStatus() });
@@ -211,7 +213,7 @@ const server = http.createServer(async (req, res) => {
       const n = nationalSnapshot(), steam = steamSnapshot(s.config);
       // Sample charters are not in the simulated crowd of trains: add them, so the gold dots show on this map too.
       const extra = steam.sample ? steam.charters.filter((c) => c.state !== 'waiting').map((c) => [c.lat, c.lon, 5]) : [];
-      return json(res, 200, { centre: placeOf(s.config.station.name) || s.config.place, ...n, trains: [...n.trains, ...extra], steamAlert: steam.alert });
+      return json(res, 200, { centre: placeOf(s.config.station.name) || s.config.place, ...n, age: Date.now() - Date.parse(n.at), trains: [...n.trains, ...extra], steamAlert: steam.alert }); // age: how old the positions are, in ms
     }
     if (p === '/healthz') return json(res, 200, { ok: true, build: BUILD, screen: device.status(s.version) });
     const custom = p.match(/^\/custom\/([a-z0-9-]+)\/$/);

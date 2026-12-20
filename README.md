@@ -68,14 +68,17 @@ It prints the display key for the card and switches the Pi off. Next time it is 
 Every screen answers a tap with a sheet of detail in the same style (it closes after a minute, or with ✕):
 - Grid: a fuel (now, share, its last 24 hours), a cable country (each cable), any moment on the 24-hour chart
   (the mix then), and what frequency and carbon intensity mean.
-- Trains: a train on the map (headcode, where it last reported, lateness; ringed on the map), any station (its
+- Trains: the trains move along the lines between reports, each on its own timetable. A tap on one shows its
+  headcode, journey, operator, last report, lateness and next stop, with "Follow" to ride along on the follow
+  screen (a train whose timetable is not known stays at its last report and cannot be followed); + and − zoom the
+  map; any station (its
   departures, steam due, "show this station on the board", "watch for steam here"), a row of the board (calling
   points, "follow this train"), and a button for region or all of Britain.
 - Follow: any station on the map or in the list; the train's tag offers "stop following".
 - Steam: a tap on a train, on the map or in the list, follows it at once (one with no known route shows its details).
 - Quick buttons beside the clock: ◐ steps through the themes, ↻ turns the screen a quarter turn.
 - Settings: a tap on the clock opens theme (dark, light, amber), text size, "Turn" for which way up the screen is,
-  and the way into wifi and account setup. Holding the clock for three seconds still opens setup directly.
+  the way into wifi and account setup, and the address and key the Claude extension asks for. Holding the clock for three seconds still opens setup directly.
 - Grid: headline figures along the top, one bar of where the electricity is coming from, a frequency dial, and a
   panel that takes turns between the last 24 hours, the largest generators and the interconnectors. A tap on that
   panel's heading moves it on; a tap on a block of the bar, the dial, the carbon figure, a generator, a cable or a
@@ -102,8 +105,9 @@ coaches, 0Z an engine on its own), never as steam. Each one shows as Steam (tagg
 charter by an operator that mostly runs steam) or Special.
 
 Until the Network Rail login is in, the charters are SAMPLES on real routes. With it (and the SCHEDULE feed ticked on
-the account) `server/schedule.js` fetches the day's schedule file once a day, a little after 03:00, keeps only the
-specials (about ten seconds, some tens of megabytes of download), and joins each to its live train. That gives the
+the account) `server/schedule.js` fetches the day's schedule file once a day, a little after 03:00, keeps the
+specials in full and every other train of the day packed small (about ten seconds on a laptop, some tens of megabytes
+of download, about 7 MB kept in `schedules.json`), and joins each to its live train. That gives the
 route ahead, passing times, alerts before a train arrives, and follow. Positions between reports are worked out from
 the timetable and the last reported delay. Specials planned too late for the daily file come from the VSTP feed (tick "VSTP" on the Network Rail account as
 well): the display asks for it on the same connection, and gives up for half a day if the feed objects, so the train

@@ -13,7 +13,7 @@ export const DEFAULT_CONFIG = {
   schedule: [],                    // [{ from: '06:30', to: '09:30', view: 'trains', days: ['mon', ...] }] first match wins
   station: { crs: 'SKI', name: 'Skipton' },
   destination: null,               // { crs, name }: only show trains calling there
-  follow: null,                    // { from: {crs,name}, to: {crs,name} } a journey, or { charter: id } a steam special
+  follow: null,                    // { from: {crs,name}, to: {crs,name} } a journey, { charter: id } a steam special, or { train: id } one live train
   steam: { site: { name: 'Skipton', lat: 53.9587, lon: -2.0259 }, miles: 10, alerts: true, tags: {} }, // the steam finder
   followMiles: 9,                  // how many miles the follow map shows from top to bottom
   trainRows: 6,
@@ -71,6 +71,7 @@ export function mergeConfig(current, patch, customViews = []) {
       case 'follow':
         if (v === null) { c.follow = null; break; }
         if (typeof v?.charter === 'string' && /^[\w-]{2,20}$/.test(v.charter)) { c.follow = { charter: v.charter }; break; }
+        if (typeof v?.train === 'string' && /^[0-9A-Z]{10}$/.test(v.train)) { c.follow = { train: v.train }; break; }
         for (const end of ['from', 'to']) if (!v?.[end] || !/^[A-Z]{3}$/.test(v[end].crs) || typeof v[end].name !== 'string') return bad('follow needs a "from" and a "to" station, each with a three-letter code and a name.');
         if (v.from.crs === v.to.crs) return bad('The two ends of the journey must be different stations.');
         c.follow = { from: { crs: v.from.crs, name: v.from.name.slice(0, 40) }, to: { crs: v.to.crs, name: v.to.name.slice(0, 40) } }; break;

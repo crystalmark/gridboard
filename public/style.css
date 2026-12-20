@@ -84,6 +84,7 @@ b { font-variant-numeric:tabular-nums; }
 #view-trains { display:grid; grid-template-columns:27rem 1fr; grid-template-rows:1fr auto; gap:.7rem; }
 .t-map { position:relative; padding:0; overflow:hidden; }
 #map { width:100%; height:100%; display:block; }
+#map-dots { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 #disruption { position:absolute; left:.6rem; right:.6rem; top:.6rem; background:color-mix(in srgb, var(--card) 88%, transparent); border:.07rem solid var(--line); border-left:.3rem solid var(--bad); border-radius:.5rem; padding:.4rem .7rem; font-size:.95rem; }
 #disruption b { display:block; font-size:1.05rem; }
 #disruption span { color:var(--dim); }
@@ -301,3 +302,5 @@ b { font-variant-numeric:tabular-nums; }
 #quick { display:flex; gap:.4rem; margin-left:.8rem; } #quick button { width:2.6rem; height:2.6rem; font-size:1.3rem; line-height:1; color:var(--dim); background:none; border:.1rem solid var(--line); border-radius:50%; }
 #quick button:active { color:var(--text); border-color:var(--text); } #quick + #clock { margin-left:.8rem; }
 @media (orientation: portrait) { #quick { margin-left:auto; } }
+.keyline { margin:.3rem 0 0; font-size:1.15rem; } .keyline code { font:700 1.25rem ui-monospace, monospace; background:color-mix(in srgb, var(--line) 60%, transparent); border-radius:.3rem; padding:.1rem .45rem; user-select:all; }
+#t-zoom { bottom:2.3rem; }

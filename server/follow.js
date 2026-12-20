@@ -2,7 +2,7 @@
 // remembers its calling points and expected times, and keeps following it after it has left the board until it
 // arrives; then moves on to the next one. The screen works out where the train is from those times (see trainAt).
 import { departures, sampleBoard } from './trains.js';
-import { placeOf } from './national.js';
+import { placeOf, trainJourney } from './national.js';
 import { secret } from './secrets.js';
 import { charterJourney } from './charters.js';
 
@@ -43,6 +43,10 @@ export async function followSnapshot(config, now = Date.now()) {
   if (f.charter) { // a steam special: its whole planned route, every place it passes
     const train = charterJourney(f.charter, now);
     return { configured: true, charter: f.charter, from: null, to: null, sample: train ? train.sample : false, now, train, after: [], error: train ? null : 'That train has finished its run, or its route is not known yet.' };
+  }
+  if (f.train) { // one live train picked off the map: its own timetable, moved by how late it is running
+    const train = trainJourney(f.train, now);
+    return { configured: true, live: f.train, from: null, to: null, sample: false, now, train, after: [], error: train ? null : 'That train has finished its run.' };
   }
   const id = `${f.from.crs}>${f.to.crs}`;
   if (memory.id !== id) { memory.id = id; memory.trains.clear(); }

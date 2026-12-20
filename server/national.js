@@ -1,6 +1,7 @@
 // The national picture for the trains view: where every train is, how late, how many are moving and cancelled.
 // LIVE: Network Rail's open TRUST train-movements feed (STOMP), which needs a free Network Rail open-data account in
-// NR_FEED_USER / NR_FEED_PASS. Each train is placed at the last station it was reported at.
+// NR_FEED_USER / NR_FEED_PASS. Each train is reported at stations; between reports it is moved along its own
+// timetable (server/schedule.js), so the dots travel. A train whose timetable is not known sits at its last report.
 // WITHOUT an account: simulated trains, marked `sample: true`, so the screen can be seen and worked on.
 // NOTE: the live half was written without an account to test against. Expect to adjust it on first contact.
 import net from 'node:net';
@@ -25,7 +26,8 @@ const nearestHub = (lat, lon) => HUBS.reduce((best, h) => { const d = km(lat, lo
 
 // status codes sent to the screen: 0 on time, 1 5+ min late, 2 15+ min late, 3 freight, 4 cancelled, 5 special (charter)
 const code = (t) => (t.cancelled ? 4 : t.special ? 5 : t.freight ? 3 : t.late >= 15 ? 2 : t.late >= 5 ? 1 : 0);
-const SLOT = 10 * 60e3;
+const SLOT = 10 * 60e3, r5 = (v) => Math.round(v * 1e5) / 1e5;
+export const AHEAD_MS = 40_000;
 const dayStart = (now = Date.now()) => { const d = new Date(new Date(now).toLocaleString('en-US', { timeZone: 'Europe/London' })); return now - (d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()) * 1000; };
 
 // Turns a set of trains into what the screen draws. Shared by the live and simulated sources.
@@ -43,7 +45,8 @@ export function summarise(trains, { cancelledToday, seenToday, series, hourAgo, 
     : null;
   return {
     at: new Date(now).toISOString(), sample,
-    trains: trains.map((t) => [Math.round(t.lat * 1e4) / 1e4, Math.round(t.lon * 1e4) / 1e4, code(t)]),
+    // where it is, its colour, where it will be AHEAD_MS from now (the screen moves it between the two), and its id
+    trains: trains.map((t) => [r5(t.lat), r5(t.lon), code(t), r5(t.lat2 ?? t.lat), r5(t.lon2 ?? t.lon), t.id ?? null]),
     stats: {
       moving: moving.length, movingAnHourAgo: hourAgo ?? null,
       passenger: pax.length, onTime, onTimePct: pax.length ? Math.round((onTime / pax.length) * 100) : null,
@@ -60,23 +63,31 @@ const BUSY = [.06, .04, .04, .05, .12, .35, .7, .93, 1, .97, .95, .95, .96, .97,
 const busyAt = (ms, start) => { const h = ((ms - start) / 3600e3 + 24) % 24, i = Math.floor(h); return BUSY[i] + (BUSY[(i + 1) % 24] - BUSY[i]) * (h - i); };
 const sim = { trains: [], at: 0, near: new Map() };
 const neighbours = (i) => { if (!sim.near.has(i)) sim.near.set(i, GEO.map((g, j) => [km(GEO[i][2], GEO[i][3], g[2], g[3]), j]).filter(([d]) => d > 0.3 && d < 25).sort((a, b) => a[0] - b[0]).slice(0, 5).map(([, j]) => j)); return sim.near.get(i); };
+// A sample train runs from one station to a neighbour at about 60 mph, waits a moment, and picks another.
+function leg(t, now) {
+  const n = neighbours(t.to).filter((j) => j !== t.at), next = n.length ? n[Math.floor(Math.random() * n.length)] : t.at;
+  t.at = t.to; t.to = next; t.t0 = now + 20_000; t.t1 = t.t0 + Math.max(60_000, km(GEO[t.at][2], GEO[t.at][3], GEO[next][2], GEO[next][3]) * 37_000);
+}
+const simAt = (t, now) => { const f = Math.min(1, Math.max(0, (now - t.t0) / (t.t1 - t.t0))), a = GEO[t.at], b = GEO[t.to]; return { lat: a[2] + (b[2] - a[2]) * f, lon: a[3] + (b[3] - a[3]) * f }; };
 function simulated(now) {
   const start = dayStart(now), want = Math.round(1450 * busyAt(now, start));
-  const add = () => { const r = Math.random(), freight = Math.random() < 0.05; sim.trains.push({ at: Math.floor(Math.random() * GEO.length), freight, late: freight || r < 0.85 ? Math.floor(Math.random() * 4) : r < 0.97 ? 5 + Math.floor(Math.random() * 9) : 15 + Math.floor(Math.random() * 30), cancelled: false }); };
+  const add = () => {
+    const r = Math.random(), freight = Math.random() < 0.05, at = Math.floor(Math.random() * GEO.length);
+    const t = { at, to: at, freight, late: freight || r < 0.85 ? Math.floor(Math.random() * 4) : r < 0.97 ? 5 + Math.floor(Math.random() * 9) : 15 + Math.floor(Math.random() * 30), cancelled: false };
+    leg(t, now); const part = Math.random() * (t.t1 - t.t0); t.t0 -= part; t.t1 -= part; // already on its way
+    sim.trains.push(t);
+  };
   while (sim.trains.length < want) add();
   while (sim.trains.length > want) sim.trains.splice(Math.floor(Math.random() * sim.trains.length), 1);
-  if (now - sim.at > 45_000) { // every so often each train moves on to a station down the line
-    sim.at = now;
-    for (const t of sim.trains) if (Math.random() < 0.4) { const n = neighbours(t.at); if (n.length) t.at = n[Math.floor(Math.random() * n.length)]; }
-    for (let i = 0; i < sim.trains.length * 0.01; i++) { sim.trains.splice(Math.floor(Math.random() * sim.trains.length), 1); add(); }
-  }
+  for (const t of sim.trains) if (now >= t.t1) leg(t, now);
   const series = []; for (let t = start; t < start + 24 * 3600e3; t += SLOT) { const n = 1450 * busyAt(t, start); series.push({ t: new Date(t).toISOString(), passenger: Math.round(n * 0.95), freight: Math.round(n * 0.05 + 25) }); }
   const frac = (now - start) / (24 * 3600e3), seenToday = Math.round(21000 * frac) + 200;
-  return summarise(sim.trains.map((t) => ({ ...t, lat: GEO[t.at][2], lon: GEO[t.at][3] })), { cancelledToday: Math.round(seenToday * 0.024), seenToday, series, hourAgo: Math.round(1450 * busyAt(now - 3600e3, start)), sample: true, now });
+  return summarise(sim.trains.map((t) => { const a = simAt(t, now), b = simAt(t, now + AHEAD_MS); return { ...t, ...a, lat2: b.lat, lon2: b.lon }; }), { cancelledToday: Math.round(seenToday * 0.024), seenToday, series, hourAgo: Math.round(1450 * busyAt(now - 3600e3, start)), sample: true, now });
 }
 
 // Live (TRUST over STOMP) --------------------------------------------------------------------------------------------
 let memo = { at: 0, value: null };
+const OPERATORS = { NT: 'Northern', GR: 'LNER', TP: 'TransPennine Express', XC: 'CrossCountry', VT: 'Avanti West Coast', EM: 'East Midlands Railway', GW: 'GWR', SW: 'South Western Railway', SE: 'Southeastern', SN: 'Southern', TL: 'Thameslink', GN: 'Great Northern', LE: 'Greater Anglia', CC: 'c2c', CH: 'Chiltern Railways', LM: 'West Midlands Trains', LO: 'London Overground', XR: 'Elizabeth line', ME: 'Merseyrail', SR: 'ScotRail', AW: 'Transport for Wales', HT: 'Hull Trains', GC: 'Grand Central', LD: 'Lumo', CS: 'Caledonian Sleeper', HX: 'Heathrow Express', GX: 'Gatwick Express', IL: 'Island Line', WR: 'West Coast Railways', LS: 'Locomotive Services', TY: 'Vintage Trains' };
 const live = { gen: 0, started: false, connected: false, trains: new Map(), stanox: new Map(), cancelled: new Set(), seen: new Set(), day: 0, slots: new Map(), yesterday: new Map(), lastMsg: 0, error: null };
 const FREIGHT = new Set(['4', '6', '7', '8', '0']);
 export function applyTrust(state, msg, now = Date.now()) {
@@ -89,11 +100,37 @@ export function applyTrust(state, msg, now = Date.now()) {
   if (b.train_terminated === 'true') { state.trains.delete(id); return; }
   const g = state.stanox.get(b.loc_stanox), prev = state.trains.get(id);
   if (!g && !prev) return; // reported somewhere that is not a station, and not yet seen at one
-  const mins = Number(b.timetable_variation) || 0;
+  const mins = Number(b.timetable_variation) || 0, headcode = id.slice(2, 6), uid = state.uids?.get(id) || prev?.uid || null;
+  // Its timetable, found once at the first station report that fits one. Each station report then says where along
+  // it the train is (anchor): from there the dot runs on at timetable pace until the next report corrects it.
+  const due = now - (b.variation_status === 'LATE' ? mins : b.variation_status === 'EARLY' ? -mins : 0) * 60e3;
+  const plan = prev?.plan || (g && state.match ? state.match({ uid, headcode, tiploc: g[0], at: due }) : null);
+  let anchor = prev?.anchor || null;
+  if (plan && g) {
+    let at = -1; plan.route.forEach((p, i) => { if (p.lat === g[2] && p.lon === g[3] && (at < 0 || Math.abs(p.t - due) < Math.abs(plan.route[at].t - due))) at = i; });
+    // Arrived at a stop: it waits there for its time (or a minute, if late) and a little longer for the report that it has left.
+    if (at >= 0) { const p = plan.route[at], waits = b.event_type === 'ARRIVAL' && p.stop && at < plan.route.length - 1; anchor = { i: at, t: p.t, from: waits ? Math.max(p.t, now + 60e3) + 3 * 60e3 : now }; }
+  }
   // Charters run under "Z" headcodes (the odd one under "Y"): kept with the way they have come, for the steam finder.
   const special = /^[015]Z/.test(id.slice(2, 6)), trail = prev?.trail || [];
   if (special && g && trail.at(-1)?.[2] !== g[1]) trail.push([g[2], g[3], g[1]]);
-  state.trains.set(id, { lat: g ? g[2] : prev.lat, lon: g ? g[3] : prev.lon, late: b.variation_status === 'LATE' ? mins : 0, freight: !special && FREIGHT.has(id[2]), seenAt: now, headcode: id.slice(2, 6), uid: state.uids?.get(id) || prev?.uid || null, place: g ? g[1] : prev.place, ...(special ? { special, trail } : {}) });
+  state.trains.set(id, { lat: g ? g[2] : prev.lat, lon: g ? g[3] : prev.lon, late: b.variation_status === 'LATE' ? mins : 0, freight: !special && FREIGHT.has(id[2]), seenAt: now, headcode, uid, place: g ? g[1] : prev.place, ...(plan ? { plan, anchor } : {}), ...(special ? { special, trail } : {}) });
+}
+// The timetables come from server/schedule.js, handed over in server.js: ({uid, headcode, tiploc, at}) → {route:[{name,lat,lon,t,stop}], atoc} or null.
+export const useSchedules = (fn) => { live.match = fn; };
+// How far along its timetable a train is: timetable time at its last station report, plus the time since, but never
+// more than ten minutes on, so a train that has stopped reporting does not sail away.
+const RUN_ON = 10 * 60e3;
+const planTime = (t, now) => t.anchor.t + Math.min(RUN_ON, Math.max(0, now - t.anchor.from));
+// Where a train is now: along its timetable if that is known, else where it last reported.
+export function whereIs(t, now) {
+  if (!t.plan || !t.anchor) return { lat: t.lat, lon: t.lon };
+  const r = t.plan.route, at = planTime(t, now);
+  if (at <= r[0].t) return { lat: r[0].lat, lon: r[0].lon };
+  if (at >= r.at(-1).t) return { lat: r.at(-1).lat, lon: r.at(-1).lon };
+  let i = Math.max(1, t.anchor.i); while (r[i].t <= at) i++; while (i > 1 && r[i - 1].t > at) i--;
+  const a = r[i - 1], b = r[i], f = (at - a.t) / (b.t - a.t || 1);
+  return { lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f };
 }
 async function loadCorpus(user, pass, dataDir) {
   const file = path.join(dataDir, 'corpus.json');
@@ -157,7 +194,7 @@ function liveSnapshot(now) {
   const start = dayStart(now);
   if (start !== live.day) { live.yesterday = live.slots; live.slots = new Map(); live.cancelled.clear(); live.seen.clear(); live.day = start; }
   for (const [id, t] of live.trains) if (now - t.seenAt > 45 * 60e3) live.trains.delete(id); // not heard of: finished or off the map
-  const trains = [...live.trains.values()].map((t) => ({ ...t, cancelled: false }));
+  const trains = [...live.trains].map(([id, t]) => { const a = whereIs(t, now), b = whereIs(t, now + AHEAD_MS); return { ...t, id, ...a, lat2: b.lat, lon2: b.lon, cancelled: false }; });
   const slot = Math.floor((now - start) / SLOT);
   live.slots.set(slot, { passenger: trains.filter((t) => !t.freight).length, freight: trains.filter((t) => t.freight).length });
   const series = []; for (let i = 0; i < 144; i++) { const s = i <= slot ? live.slots.get(i) : live.yesterday.get(i); series.push({ t: new Date(start + i * SLOT).toISOString(), passenger: s?.passenger ?? null, freight: s?.freight ?? null }); }
@@ -187,12 +224,29 @@ export function liveSpecials() {
   return [...live.trains].filter(([, t]) => t.special).map(([id, t]) => ({ id, uid: t.uid, headcode: t.headcode, place: t.place, lat: t.lat, lon: t.lon, late: t.late, seenAt: t.seenAt, trail: t.trail.map(([la, lo]) => [la, lo]) }));
 }
 
-// The train nearest a point on the map (what a finger landed on), with what is known about it.
+// The train nearest a point on the map (what a finger landed on), with what is known about it. Sample trains only:
+// a live one is asked for by its id (trainById).
 export function trainNear(lat, lon, now = Date.now()) {
-  const list = live.started ? [...live.trains.values()] : sim.trains.map((t) => ({ ...t, lat: GEO[t.at][2], lon: GEO[t.at][3], place: GEO[t.at][1] }));
-  let best = null; for (const t of list) { const d = km(lat, lon, t.lat, t.lon); if (!best || d < best.d) best = { d, t }; }
+  if (live.started) { let best = null; for (const [id, t] of live.trains) { const p = whereIs(t, now), d = km(lat, lon, p.lat, p.lon); if (!best || d < best.d) best = { d, id }; } return best && best.d <= 15 ? trainById(best.id, now) : null; }
+  let best = null; for (const t of sim.trains) { const p = simAt(t, now), d = km(lat, lon, p.lat, p.lon); if (!best || d < best.d) best = { d, t, p }; }
   if (!best || best.d > 15) return null;
-  const t = best.t, here = list.filter((x) => x.lat === t.lat && x.lon === t.lon).length;
-  return { sample: !live.started, headcode: t.headcode || null, place: t.place || null, lat: t.lat, lon: t.lon, lateMin: t.late || 0, kind: t.special ? 'special' : t.freight ? 'freight' : 'passenger',
-    reportedMinAgo: t.seenAt ? Math.round((now - t.seenAt) / 60e3) : null, trainsHere: here };
+  const t = best.t, moving = now > t.t0 && now < t.t1;
+  return { sample: true, headcode: null, place: GEO[moving ? t.to : t.at][1], lat: best.p.lat, lon: best.p.lon, lateMin: t.late || 0, kind: t.freight ? 'freight' : 'passenger', reportedMinAgo: null };
+}
+const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+// One live train by its id: what it is, where it has come from and is going, and whether it can be followed.
+export function trainById(id, now = Date.now()) {
+  const t = live.started ? live.trains.get(id) : null; if (!t) return null;
+  const p = whereIs(t, now), r = t.plan?.route, late = r ? now - planTime(t, now) : 0;
+  const next = r?.find((c, i) => i > 0 && c.stop && c.t > planTime(t, now));
+  return { id, sample: false, headcode: t.headcode || null, place: t.place || null, ...p, lateMin: t.late || 0, kind: t.special ? 'special' : t.freight ? 'freight' : 'passenger',
+    reportedMinAgo: Math.round((now - t.seenAt) / 60e3), operator: OPERATORS[t.plan?.atoc] || null,
+    ...(r ? { from: r[0].name, to: r.at(-1).name, departs: clock.format(r[0].t), next: next ? { name: next.name, at: clock.format(next.t + late) } : null, canFollow: planTime(t, now) < r.at(-1).t } : { canFollow: false }) };
+}
+// The whole timed journey of one live train, for the follow screen: its timetable, moved by how late it is running.
+export function trainJourney(id, now = Date.now()) {
+  const t = live.started ? live.trains.get(id) : null, r = t?.plan?.route; if (!r || !t.anchor || planTime(t, now) >= r.at(-1).t) return null;
+  const late = now - planTime(t, now);
+  return { key: id, title: `${clock.format(r[0].t)} ${r[0].name} to ${r.at(-1).name}`, headcode: t.headcode, operator: OPERATORS[t.plan.atoc] || null, lateMin: Math.max(0, t.late || 0), reported: t.place || null,
+    calls: r.map((c) => ({ name: c.name, lat: c.lat, lon: c.lon, stop: c.stop, t: Math.round(c.t + late) })) };
 }
