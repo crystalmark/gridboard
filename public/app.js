@@ -296,9 +296,19 @@ function drawMap() {
   const home = norm(config.station.name);
   // Zoomed in, every station in view is a candidate for a name, the usual ones first; names that would overlap are left out.
   const close = tzoom >= (britain ? 8 : 2), more = close ? backdrop.stations.filter(([la, lo, n]) => n && inside(X(lo), Y(la))).map(([lat, lon, name]) => ({ name, lat, lon })) : [];
-  for (const l of [...[...backdrop.labels].sort((a, b) => (norm(b.name) === home) - (norm(a.name) === home)), ...more]) {
+  // The board's own station is always named and ringed, whether or not it is one of the places usually named.
+  const own = rail.centre?.name && norm(rail.centre.name) === home ? [{ name: rail.centre.name, lat: rail.centre.lat, lon: rail.centre.lon }] : [];
+  for (const o of own) { const x = X(o.lon), y = Y(o.lat); if (inside(x, y)) { c.strokeStyle = css('--accent'); c.lineWidth = 1.5 * u; c.beginPath(); c.arc(x, y, 5 * u, 0, 7); c.stroke(); } }
+  for (const l of [...own, ...backdrop.labels.filter((l) => !own.length || norm(l.name) !== home), ...more.filter((l) => !own.length || norm(l.name) !== home)]) {
     const x = X(l.lon), y = Y(l.lat), name = l.name.replace(/ (Piccadilly|New Street|Kings Cross|Central|Temple Meads|Lime Street|Forster Square|North|Westgate|St Davids|Manchester Road)$/, '');
-    const tw = c.measureText(name).width; if (!inside(x, y) || x + tw + 8 * u > w || y < 14 * u || y > h - 22 * u) continue;
+    const mine = norm(l.name) === home, tw = c.measureText(mine ? l.name : name).width;
+    if (mine && inside(x, y)) { // never left out: it goes to the left of its dot if there is no room on the right
+      const lx = x + tw + 8 * u > w ? x - tw - 9 * u : x + 5 * u, ly = Math.min(h - 22 * u, Math.max(14 * u, y));
+      placed.push({ x: lx - 5 * u, y: ly, tw });
+      c.fillStyle = css('--bg'); c.globalAlpha = 0.6; c.fillRect(lx, ly - 7 * u, tw + 4 * u, 14 * u); c.globalAlpha = 1;
+      c.fillStyle = css('--accent'); c.fillText(l.name, lx + 2 * u, ly); continue;
+    }
+    if (!inside(x, y) || x + tw + 8 * u > w || y < 14 * u || y > h - 22 * u) continue;
     if (britain && tzoom < 4 && !['Leeds', 'London', 'Edinburgh', 'Glasgow', 'Manchester', 'Birmingham', 'Cardiff', 'Newcastle', 'Bristol', 'Inverness', 'Aberdeen', 'Norwich', 'Plymouth', 'Carlisle', 'Skipton'].includes(name) && norm(l.name) !== home) continue;
     if (placed.some((q) => Math.abs(q.y - y) < 13 * u && x < q.x + q.tw + 10 * u && q.x < x + tw + 10 * u)) continue;
     placed.push({ x, y, tw });
