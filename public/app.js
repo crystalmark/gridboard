@@ -507,7 +507,7 @@ function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (
 async function act(what) {
   let r; try { r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = null; }
   if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'Change on the display or via Claude.')}</p>`); return; }
-  if (['theme', 'textSize', 'turn'].includes(what.do)) { const view = shown; await pollConfig(); override = { view, until: Date.now() + 2 * 60e3 }; tick(); settingsSheet(); return; } // stay on the sheet to see the change
+  if (['theme', 'textSize', 'turn', 'place'].includes(what.do)) { const view = shown; await pollConfig(); if (what.do === 'place') loadGrid(); override = { view, until: Date.now() + 2 * 60e3 }; tick(); settingsSheet(); return; } // stay on the sheet to see the change
   closeSheet();
   // Following (or stopping) changes the view, and a new board station is shown on the Trains screen; everything else
   // is a change to the screen being looked at, which stays up.
@@ -523,6 +523,7 @@ function settingsSheet() {
     <p class="dim">Theme</p><div class="sheet-actions">${THEMES.map((t) => pick(t[0].toUpperCase() + t.slice(1), { do: 'theme', theme: t }, config.theme === t)).join('')}</div>
     <p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div>
     <p class="dim">Screen · ${TURNS[config.orientation] || 'Landscape'}</p><div class="sheet-actions">${actBtn('Turn ↻', { do: 'turn' })}<button id="open-setup">Wifi and accounts</button></div>
+    <p class="dim">Place · ${esc(config.place?.name || '–')} ${esc(config.postcode || '')}</p><div class="sheet-actions"><button id="set-place">Change</button></div>
     <p class="dim">Claude extension</p><p id="set-claude" class="keyline">${claudeLine()}</p>`);
   // The address and key Claude Desktop asks for. Only the display's own screen is told them.
   getJson('api/setup').then((j) => { claudeInfo = j.claude || null; const el = $('set-claude'); if (el) el.innerHTML = claudeLine(); }, () => {});
@@ -539,6 +540,16 @@ $('q-turn').addEventListener('click', () => { if (config) quick({ do: 'turn' });
 let clockDown = 0;
 $('clock').addEventListener('pointerdown', () => { clockDown = Date.now(); });
 $('clock').addEventListener('click', () => { if (config && Date.now() - clockDown < 1500) settingsSheet(); }); // a long hold opens setup instead
+// Place: type a town or the first half of a postcode on the setup keyboard, then pick from what is found. It sets
+// the weather line and the local carbon figure.
+async function findPlace(q) {
+  if (!q) return settingsSheet();
+  openSheet('<h1>Place</h1><p class="dim">Searching…</p>');
+  let r; try { r = await getJson(`api/place/search?q=${encodeURIComponent(q)}`); } catch { r = { places: [], error: 'Change on the display or via Claude.' }; }
+  openSheet(`<h1>Place</h1><p class="dim">${r.places.length ? `Matches for “${esc(q)}”` : esc(r.error || `No match for “${esc(q)}”`)}</p>
+    <div class="sheet-actions places">${r.places.map((p) => actBtn(`${p.name} · ${p.postcode}${p.area ? ` · ${p.area}` : ''}`, { do: 'place', name: p.name, lat: p.lat, lon: p.lon, postcode: p.postcode })).join('')}<button id="set-place">Search again</button></div>`);
+}
+$('sheet').addEventListener('click', (e) => { if (e.target.closest('#set-place')) { closeSheet(); document.dispatchEvent(new CustomEvent('gridboard-type', { detail: { title: 'Place', ok: 'Search', hint: 'Town, or first half of postcode', done: findPlace } })); } });
 $('sheet').addEventListener('click', (e) => { if (e.target.closest('#open-setup')) { closeSheet(); document.dispatchEvent(new Event('gridboard-setup')); } });
 $('sheet-x').addEventListener('click', closeSheet);
 $('sheet').addEventListener('click', (e) => {

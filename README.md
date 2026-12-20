@@ -78,7 +78,7 @@ Every screen answers a tap with a sheet of detail in the same style (it closes a
 - Steam: a tap on a train, on the map or in the list, follows it at once (one with no known route shows its details).
 - Quick buttons beside the clock: ◐ steps through the themes, ↻ turns the screen a quarter turn.
 - Settings: a tap on the clock opens theme (dark, light, amber), text size, "Turn" for which way up the screen is,
-  the way into wifi and account setup, and the address and key the Claude extension asks for. Holding the clock for three seconds still opens setup directly.
+  the way into wifi and account setup, the place (town or postcode district, for the weather line and the local carbon figure), and the address and key the Claude extension asks for. Holding the clock for three seconds still opens setup directly.
 - Grid: headline figures along the top, one bar of where the electricity is coming from, a frequency dial, and a
   panel that takes turns between the last 24 hours, the largest generators and the interconnectors. A tap on that
   panel's heading moves it on; a tap on a block of the bar, the dial, the carbon figure, a generator, a cable or a

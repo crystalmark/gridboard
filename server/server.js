@@ -149,6 +149,7 @@ const server = http.createServer(async (req, res) => {
       if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow' }; why = `follow ${from.name} to ${to.name}`; } }
       if (b.do === 'followTrain') { const t = trainById(String(b.id || '')); if (t?.canFollow) { patch = { follow: { train: t.id }, view: 'follow' }; why = `follow ${t.headcode}`; } }
       if (b.do === 'unfollow') { patch = { follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }; why = 'stop following'; }
+      if (b.do === 'place' && typeof b.name === 'string') { patch = { place: { name: b.name, lat: Number(b.lat), lon: Number(b.lon) }, ...(b.postcode ? { postcode: String(b.postcode) } : {}) }; why = `place ${b.name}`; }
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }
       if (b.do === 'mapLayer') { patch = { mapLayer: String(b.layer) }; why = 'map layer'; }
       if (b.do === 'theme') { patch = { theme: String(b.theme) }; why = 'theme'; }
@@ -181,6 +182,22 @@ const server = http.createServer(async (req, res) => {
       const pick = (q, fallback) => (q ? findStation(q).station || fallback : fallback);
       const rows = Math.min(10, Math.max(1, Number(url.searchParams.get('rows')) || s.config.trainRows));
       return json(res, 200, await departures({ station: pick(url.searchParams.get('station'), s.config.station), destination: url.searchParams.has('to') ? pick(url.searchParams.get('to'), null) : s.config.destination, rows }));
+    }
+    if (p === '/api/place/search') {
+      // Towns and postcode districts by name, from postcodes.io (Ordnance Survey and ONS open data, no key). Only the
+      // display's own screen may ask: what is typed there goes to that service and nowhere else.
+      if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
+      const q = (url.searchParams.get('q') || '').trim().slice(0, 40); if (q.length < 2) return json(res, 200, { places: [] });
+      const ask = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(10_000) }); return r.ok ? (await r.json()).result : null; };
+      try {
+        const code = /^[A-Za-z]{1,2}\d[A-Za-z\d]?$/.test(q) ? await ask(`https://api.postcodes.io/outcodes/${q.toUpperCase()}`) : null;
+        const towns = code ? [] : (await ask(`https://api.postcodes.io/places?limit=8&q=${encodeURIComponent(q)}`)) || [];
+        const r4 = (v) => Math.round(v * 1e4) / 1e4;
+        const places = code
+          ? [{ name: code.outcode, area: code.admin_district?.join(', ') || '', postcode: code.outcode, lat: r4(code.latitude), lon: r4(code.longitude) }] // a district has many villages: it goes by its own name
+          : towns.filter((t) => t.outcode && t.latitude).map((t) => ({ name: t.name_1, area: [t.local_type, t.district_borough || t.county_unitary].filter(Boolean).join(' · '), postcode: t.outcode, lat: r4(t.latitude), lon: r4(t.longitude) }));
+        return json(res, 200, { places });
+      } catch { return json(res, 200, { places: [], error: 'Search unavailable' }); }
     }
     if (p === '/api/rail/stations') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=86400', 'access-control-allow-origin': '*' }); return res.end(BACKDROP); }
     if (p === '/api/rail/tracks') {

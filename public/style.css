@@ -304,3 +304,4 @@ b { font-variant-numeric:tabular-nums; }
 @media (orientation: portrait) { #quick { margin-left:auto; } }
 .keyline { margin:.3rem 0 0; font-size:1.15rem; } .keyline code { font:700 1.25rem ui-monospace, monospace; background:color-mix(in srgb, var(--line) 60%, transparent); border-radius:.3rem; padding:.1rem .45rem; user-select:all; }
 #t-zoom { bottom:2.3rem; }
+.sheet-actions.places { flex-direction:column; align-items:stretch; } .sheet-actions.places button { text-align:left; }

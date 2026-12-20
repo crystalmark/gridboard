@@ -27,7 +27,7 @@ async function check() {
   if (!open && (offline || (!setup.done && (wifi.supported || demo)))) { open = true; $('setup').hidden = false; go(offline || demo ? 'wifi' : 'rail'); }
   else if (open && step === 'wifi') drawWifi();
 }
-function close() { open = false; $('setup').hidden = true; }
+function close() { open = false; $('setup').hidden = true; $('steps').style.visibility = ''; }
 function go(to) { step = to; ({ wifi: drawWifi, rail: () => info('rail'), nr: () => info('nr'), done: drawDone })[to](); }
 
 // Wifi ---------------------------------------------------------------------------------------------------------------
@@ -142,6 +142,12 @@ let hold = null;
 const openSetup = async () => { try { wifi = await getJson('api/wifi'); setup = await getJson('api/setup'); } catch { return; } if (setup.done === undefined) return; open = true; $('setup').hidden = false; go('done'); };
 $('clock').addEventListener('pointerdown', () => { hold = setTimeout(openSetup, 3000); });
 document.addEventListener('gridboard-setup', openSetup); // the Setup button on the settings sheet
+// Anything else that needs typing (the place, on the settings sheet) borrows the keyboard: detail { title, ok, hint, done(value) }.
+document.addEventListener('gridboard-type', (e) => {
+  const d = e.detail; open = true; $('setup').hidden = false;
+  entry({ title: d.title, ok: d.ok, hint: d.hint, back: close, done: (v) => { close(); d.done(v.trim()); } });
+  $('steps').style.visibility = 'hidden';
+});
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('clock').addEventListener(ev, () => clearTimeout(hold));
 
 check();
