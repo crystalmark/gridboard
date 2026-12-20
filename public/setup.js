@@ -139,7 +139,9 @@ $('entry-ok').addEventListener('click', () => { if (!field) return; const f = fi
 
 // Hold the clock for three seconds to open setup by hand (a different wifi, a new key).
 let hold = null;
-$('clock').addEventListener('pointerdown', () => { hold = setTimeout(async () => { try { wifi = await getJson('api/wifi'); setup = await getJson('api/setup'); } catch { return; } if (setup.done === undefined) return; open = true; $('setup').hidden = false; go('done'); }, 3000); });
+const openSetup = async () => { try { wifi = await getJson('api/wifi'); setup = await getJson('api/setup'); } catch { return; } if (setup.done === undefined) return; open = true; $('setup').hidden = false; go('done'); };
+$('clock').addEventListener('pointerdown', () => { hold = setTimeout(openSetup, 3000); });
+document.addEventListener('gridboard-setup', openSetup); // the Setup button on the settings sheet
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('clock').addEventListener(ev, () => clearTimeout(hold));
 
 check();

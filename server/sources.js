@@ -44,7 +44,7 @@ export const LINKS = {
 };
 
 // rows: [{ fuelType, generation }] for one moment. Returns the mix (MW per fuel), flows per country and the total.
-export function buildMix(rows, solarMw = 0) {
+export function buildMix(rows, solarMw = 0, embeddedWindMw = 0) {
   const by = Object.fromEntries(rows.map((r) => [r.fuelType, r.generation || 0]));
   const countries = {};
   let net = 0;
@@ -55,7 +55,7 @@ export function buildMix(rows, solarMw = 0) {
   }
   const mix = FUELS.map((f) => ({
     key: f.key, label: f.label,
-    mw: Math.max(0, Math.round(f.key === 'solar' ? solarMw : f.key === 'imports' ? net : f.codes.reduce((s, c) => s + (by[c] || 0), 0))),
+    mw: Math.max(0, Math.round(f.key === 'solar' ? solarMw : f.key === 'imports' ? net : f.codes.reduce((s, c) => s + (by[c] || 0), 0) + (f.key === 'wind' ? embeddedWindMw : 0))),
   }));
   const totalMw = mix.reduce((s, m) => s + m.mw, 0);
   for (const m of mix) m.pct = totalMw ? (m.mw / totalMw) * 100 : 0;
@@ -72,6 +72,26 @@ const solar = () => cached('pvlive', 5 * 60_000, async () => {
   const j = await getJson('https://api.pvlive.uk/pvlive/api/v4/gsp/0');
   return { at: j.data[0][1], mw: j.data[0][2] || 0 };
 });
+// Wind farms on local networks are not metered with the rest: NESO publishes a half-hourly estimate for them, which is
+// added to the wind figure so that demand matches what the country is using. Each figure is stamped at its half hour's end.
+const HALF_HOUR = 30 * 60e3;
+const NESO = 'https://api.neso.energy/api/3/action';
+const embeddedArchive = () => cached('embedded:id', 24 * 3600e3, async () => {
+  const { result } = await getJson(`${NESO}/package_show?id=embedded-wind-and-solar-forecasts`);
+  const id = result.resources.find((r) => r.name.endsWith(`Archive ${new Date().getUTCFullYear()}`))?.id; if (!id) throw new Error('no archive for this year');
+  return id;
+});
+const embedded = () => cached('embedded', 15 * 60_000, async () => {
+  const id = (await embeddedArchive()).value; if (!id) throw new Error('embedded wind archive not found');
+  const day = (ms) => new Date(Date.now() + ms).toISOString().slice(0, 10);
+  // The archive keeps every forecast ever made for each half hour: the newest of each is wanted.
+  const sql = `SELECT DISTINCT ON ("DATE_GMT","TIME_GMT") "DATE_GMT","TIME_GMT","EMBEDDED_WIND_FORECAST" FROM "${id}" WHERE "DATE_GMT" >= '${day(-36 * 3600e3)}' AND "DATE_GMT" <= '${day(24 * 3600e3)}' ORDER BY "DATE_GMT","TIME_GMT","_id" DESC`;
+  const { result } = await getJson(`${NESO}/datastore_search_sql?sql=${encodeURIComponent(sql)}`);
+  const at = new Map(result.records.map((r) => [Date.parse(`${r.DATE_GMT.slice(0, 10)}T${r.TIME_GMT}:00Z`), r.EMBEDDED_WIND_FORECAST || 0]));
+  if (!at.size) throw new Error('no embedded wind figures');
+  return at;
+});
+export const embeddedAt = (at, t) => at?.get(Math.floor(new Date(t).getTime() / HALF_HOUR) * HALF_HOUR + HALF_HOUR) || 0;
 const carbonNational = () => cached('ci', 5 * 60_000, async () => (await getJson(`${CARBON}/intensity`)).data[0]);
 const carbonRegion = (pc) => cached(`ci:${pc}`, 5 * 60_000, async () => {
   const d = (await getJson(`${CARBON}/regional/postcode/${encodeURIComponent(pc)}`)).data[0];
@@ -79,16 +99,17 @@ const carbonRegion = (pc) => cached(`ci:${pc}`, 5 * 60_000, async () => {
 });
 const history = () => cached('history', 10 * 60_000, async () => {
   const end = new Date(), start = new Date(end - 24 * 3600e3);
-  const [gen, pv] = await Promise.all([
+  const [gen, pv, emb] = await Promise.all([
     getJson(`${ELEXON}/generation/outturn/summary?startTime=${iso(start)}&endTime=${iso(end)}&includeNegativeGeneration=true&format=json`),
     getJson(`https://api.pvlive.uk/pvlive/api/v4/gsp/0?start=${iso(start)}&end=${iso(end)}`).catch(() => ({ data: [] })),
+    embedded().then((h) => h.value),
   ]);
   // PV_Live gives one figure per half hour, stamped at its end; Elexon's points are finer and stamped at their start.
   const sun = new Map(pv.data.map(([, t, mw]) => [new Date(t).getTime(), mw || 0]));
   const HALF = 30 * 60e3;
   const newest = Math.max(0, ...sun.keys()); // the half hour in progress has no figure yet: carry the last one
   return gen.map((p) => {
-    const m = buildMix(p.data, sun.get(Math.floor(new Date(p.startTime).getTime() / HALF) * HALF + HALF) ?? (new Date(p.startTime).getTime() >= newest - HALF ? sun.get(newest) : 0) ?? 0);
+    const m = buildMix(p.data, sun.get(Math.floor(new Date(p.startTime).getTime() / HALF) * HALF + HALF) ?? (new Date(p.startTime).getTime() >= newest - HALF ? sun.get(newest) : 0) ?? 0, embeddedAt(emb, p.startTime));
     return { t: p.startTime, ...Object.fromEntries(m.mix.map((x) => [x.key, x.mw])) };
   });
 });
@@ -99,15 +120,17 @@ const weather = (place) => cached(`wx:${place.lat},${place.lon}`, 10 * 60_000, a
 });
 
 export async function gridSnapshot(config) {
-  const parts = { fuel: latestFuel(), solar: solar(), carbon: carbonNational(), region: carbonRegion(config.postcode), history: history(), weather: weather(config.place) };
+  const parts = { fuel: latestFuel(), solar: solar(), carbon: carbonNational(), embedded: embedded(), region: carbonRegion(config.postcode), history: history(), weather: weather(config.place) };
   const got = Object.fromEntries(await Promise.all(Object.entries(parts).map(async ([k, p]) => [k, await p])));
   const stale = Object.entries(got).filter(([, h]) => h.error).map(([k]) => k);
   const v = (k) => got[k].value;
-  const m = v('fuel') ? buildMix(v('fuel').rows, v('solar')?.mw || 0) : null;
+  const embeddedWindMw = v('fuel') ? embeddedAt(v('embedded'), v('fuel').at) : 0;
+  const m = v('fuel') ? buildMix(v('fuel').rows, v('solar')?.mw || 0, embeddedWindMw) : null;
   return {
     generatedAt: new Date().toISOString(),
     dataAt: v('fuel')?.at || null,
     ...(m || { mix: [], totalMw: 0, exportsMw: 0, interconnectors: [] }),
+    embeddedWindMw,
     carbon: { national: v('carbon')?.intensity || null, region: v('region') ? { name: v('region').name, ...v('region').intensity } : null },
     history: v('history') || [],
     weather: v('weather') ? { place: config.place.name, ...v('weather') } : null,

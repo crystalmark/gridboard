@@ -1,6 +1,6 @@
 // Logic shared by the display (browser) and the server/tests (Node): defaults, validation and "which view now?".
 export const VIEWS = ['grid', 'power', 'trains', 'steam', 'follow'];
-export const PANELS = ['mix', 'frequency', 'carbon', 'interconnectors', 'history', 'weather'];
+export const PANELS = ['mix', 'frequency', 'carbon', 'interconnectors', 'history', 'producers', 'weather'];
 export const THEMES = ['dark', 'light', 'amber'];
 export const ORIENTATIONS = ['landscape', 'portrait', 'landscape-flipped', 'portrait-flipped'];
 export const MAP_LAYERS = ['plain', 'street', 'terrain', 'satellite'];
@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG = {
   followMiles: 9,                  // how many miles the follow map shows from top to bottom
   trainRows: 6,
   mapArea: 'region',               // the train map: 'region' (about 50 miles around the station) or 'britain'
-  panels: { mix: true, frequency: true, carbon: true, interconnectors: true, history: true, weather: true },
+  panels: { mix: true, frequency: true, carbon: true, interconnectors: true, history: true, producers: true, weather: true },
   orientation: 'landscape',        // 'landscape' | 'portrait' | 'landscape-flipped' | 'portrait-flipped' (flipped = the other way up)
   mapLayer: 'plain',               // what the maps are drawn over: 'plain' | 'street' | 'terrain' | 'satellite'
   theme: 'dark',

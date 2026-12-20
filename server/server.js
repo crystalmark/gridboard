@@ -143,12 +143,15 @@ const server = http.createServer(async (req, res) => {
       if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
       let b; try { b = JSON.parse(await readBody(req, 400)); } catch { b = {}; }
       const st = (q) => { const f = findStation(q).station; return f && /^[A-Z]{3}$/.test(f.crs) ? { crs: f.crs, name: f.name } : null; };
-      let patch = null, why = '';
+      let patch = null, why = ''; const s = store.get();
       if (b.do === 'station') { const x = st(b.name); if (x) { patch = { station: x, destination: null }; why = `station ${x.name}`; } }
       if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow' }; why = `follow ${from.name} to ${to.name}`; } }
       if (b.do === 'unfollow') { patch = { follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }; why = 'stop following'; }
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }
       if (b.do === 'mapLayer') { patch = { mapLayer: String(b.layer) }; why = 'map layer'; }
+      if (b.do === 'theme') { patch = { theme: String(b.theme) }; why = 'theme'; }
+      if (b.do === 'textSize') { patch = { textSize: String(b.size) }; why = 'text size'; }
+      if (b.do === 'turn') { patch = { orientation: ORIENTATIONS[(ORIENTATIONS.indexOf(s.config.orientation) + 1) % ORIENTATIONS.length] }; why = 'screen turned'; }
       if (b.do === 'mapArea') { patch = { mapArea: s.config.mapArea === 'britain' ? 'region' : 'britain' }; why = 'map area'; }
       if (!patch) return json(res, 200, { ok: false, message: 'That station is not one the display knows.' });
       const r = store.update(patch, why);

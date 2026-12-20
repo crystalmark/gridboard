@@ -11,42 +11,55 @@
   <nav id="tabs" aria-label="Views"></nav>
   <div id="status" hidden></div>
   <div id="weather"></div>
+  <div id="quick"><button id="q-theme" aria-label="Change theme">◐</button><button id="q-turn" aria-label="Turn the screen">↻</button></div>
   <time id="clock"></time>
 </header>
 <button id="steam-alert" hidden><b>STEAM</b><span></span><i>Tap to follow</i></button>
 <main>
   <section id="view-grid" class="view" hidden>
-    <div class="col col-mix" data-panel="mix">
-      <div class="card grow">
-        <h2>Generation mix</h2>
-        <div class="demand"><b id="total">–</b><span>GW demand</span><em id="exports"></em></div>
-        <div id="mix" class="mix"></div>
+    <div class="g-top">
+      <div class="g-stat" data-panel="mix">
+        <h2>Demand</h2>
+        <div class="g-big"><b id="total">–</b><span>GW</span></div>
+        <small id="g-made"></small>
+      </div>
+      <div class="g-stat" data-panel="mix">
+        <h2>Wind + solar</h2>
+        <div class="g-big"><b id="g-ws">–</b><span>%</span></div>
+        <small id="g-ws-sub"></small>
+      </div>
+      <div class="g-stat" id="g-carbon" data-panel="carbon">
+        <h2>Carbon intensity <i id="ci-nat-idx" class="chip"></i></h2>
+        <div class="g-big"><b id="ci-nat">–</b><span>gCO₂/kWh</span></div>
+        <small><span id="ci-reg-name">Local</span> <b id="ci-reg">–</b> <i id="ci-reg-idx" class="chip"></i></small>
       </div>
     </div>
-    <div class="col col-mid">
-      <div class="card" data-panel="frequency">
+    <div class="g-src" data-panel="mix">
+      <h2>Generation mix <span id="g-at"></span></h2>
+      <div id="mix" class="g-bar"></div>
+      <p id="g-note"></p>
+    </div>
+    <div class="g-bottom">
+      <div class="card g-freq" data-panel="frequency">
         <h2>Grid frequency</h2>
+        <svg id="hz-dial" viewBox="0 0 400 200"></svg>
         <div class="freq"><b id="hz">–</b><span>Hz</span><em id="hz-note"></em></div>
-        <svg id="hz-scale" viewBox="0 0 400 46" preserveAspectRatio="none"></svg>
         <svg id="hz-spark" viewBox="0 0 400 70" preserveAspectRatio="none"></svg>
+        <div class="axis"><span>20 min ago</span><span>now</span></div>
       </div>
-      <div class="card" data-panel="carbon">
-        <h2>Carbon intensity</h2>
-        <div class="carbon">
-          <div><b id="ci-nat">–</b><span>gCO₂/kWh</span><i id="ci-nat-idx" class="chip"></i><small>Britain</small></div>
-          <div><b id="ci-reg">–</b><span>gCO₂/kWh</span><i id="ci-reg-idx" class="chip"></i><small id="ci-reg-name">Local</small></div>
+      <div class="card g-deck" id="g-deck">
+        <div class="g-deck-head"><h2 id="g-title"></h2><div id="g-dots"></div></div>
+        <div class="g-page" data-page="history">
+          <svg id="history" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+          <div id="history-x" class="axis"></div>
         </div>
-      </div>
-      <div class="card grow" data-panel="interconnectors">
-        <h2>Interconnectors</h2>
-        <div id="links" class="links"></div>
-      </div>
-    </div>
-    <div class="col col-hist" data-panel="history">
-      <div class="card grow">
-        <h2>Last 24 h</h2>
-        <svg id="history" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
-        <div id="history-x" class="axis"></div>
+        <div class="g-page" data-page="producers" hidden>
+          <div id="producers"></div>
+          <p id="g-cut"></p>
+        </div>
+        <div class="g-page" data-page="interconnectors" hidden>
+          <div id="links" class="links"></div>
+        </div>
       </div>
     </div>
   </section>
@@ -83,12 +96,13 @@
     <div class="t-map card">
       <canvas id="pmap"></canvas>
       <canvas id="psky"></canvas>
-      <div class="p-key"><span><i class="sq" style="background:var(--gas)"></i>Gas</span><span><i class="sq" style="background:var(--nuclear)"></i>Nuclear</span><span><i class="sq" style="background:var(--biomass)"></i>Biomass</span><span><i class="sq" style="background:var(--hydro)"></i>Hydro</span><span><i class="sq" style="background:var(--storage)"></i>Pumped</span><span><i class="sq" style="background:var(--other)"></i>Battery</span><span><i class="dot" style="background:var(--wind)"></i>Wind</span><span><i class="ring"></i>Curtailed</span></div>
+      <div class="p-key"><button data-f="gas"><i class="sq" style="background:var(--gas)"></i>Gas</button><button data-f="nuclear"><i class="sq" style="background:var(--nuclear)"></i>Nuclear</button><button data-f="biomass"><i class="sq" style="background:var(--biomass)"></i>Biomass</button><button data-f="hydro"><i class="sq" style="background:var(--hydro)"></i>Hydro</button><button data-f="storage"><i class="sq" style="background:var(--storage)"></i>Pumped</button><button data-f="other"><i class="sq" style="background:var(--other)"></i>Battery</button><button data-f="wind"><i class="dot" style="background:var(--wind)"></i>Wind</button><button data-f="cut"><i class="ring"></i>Curtailed</button></div>
       <div id="p-zoom" class="zoom"><button id="p-in" aria-label="Zoom in">+</button><button id="p-out" aria-label="Zoom out">−</button></div>
     </div>
     <div class="t-side">
       <div class="card"><h2>Power map</h2><div id="p-summary"></div></div>
-      <div class="card grow"><h2>Largest now</h2><div id="p-list"></div></div>
+      <div class="card grow" id="p-listcard"><h2>Largest now</h2><div id="p-list"></div></div>
+      <div class="card grow sheet-like" id="p-detail" hidden></div>
     </div>
   </section>
 

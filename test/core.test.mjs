@@ -213,3 +213,12 @@ test('power map: settlement periods, levels, instructions and the reference file
   assert.equal(REGIONS.length, 14); assert.ok(REGIONS.every((r) => r.rings.length && r.name));
   assert.ok(PLANTS.length > 150 && PLANTS.every((p) => p.lat > 49 && p.lat < 61.5 && p.lon > -9 && p.lon < 3 && p.units.length));
 });
+
+import { buildMix as mixOf, embeddedAt } from '../server/sources.js';
+test('embedded wind is added to wind and to demand', () => {
+  const rows = [{ fuelType: 'WIND', generation: 9000 }, { fuelType: 'CCGT', generation: 12000 }];
+  const plain = mixOf(rows), full = mixOf(rows, 0, 2100);
+  assert.equal(full.mix.find((m) => m.key === 'wind').mw, 11100); assert.equal(full.totalMw - plain.totalMw, 2100);
+  const at = new Map([[Date.parse('2026-12-20T19:30:00Z'), 1993]]); // stamped at the half hour's end
+  assert.equal(embeddedAt(at, '2026-12-20T19:05:00Z'), 1993); assert.equal(embeddedAt(at, '2026-12-20T19:30:00Z'), 0); assert.equal(embeddedAt(undefined, Date.now()), 0);
+});

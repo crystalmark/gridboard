@@ -73,8 +73,15 @@ Every screen answers a tap with a sheet of detail in the same style (it closes a
   points, "follow this train"), and a button for region or all of Britain.
 - Follow: any station on the map or in the list; the train's tag offers "stop following".
 - Steam: a tap on a train, on the map or in the list, follows it at once (one with no known route shows its details).
-- Grid: a tap on any smaller panel swaps it into the big place, top left, and the one that was there takes its
-  place; taps inside the big panel open its detail. It goes back to the fuel mix after ten minutes.
+- Quick buttons beside the clock: ◐ steps through the themes, ↻ turns the screen a quarter turn.
+- Settings: a tap on the clock opens theme (dark, light, amber), text size, "Turn" for which way up the screen is,
+  and the way into wifi and account setup. Holding the clock for three seconds still opens setup directly.
+- Grid: headline figures along the top, one bar of where the electricity is coming from, a frequency dial, and a
+  panel that takes turns between the last 24 hours, the largest generators and the interconnectors. A tap on that
+  panel's heading moves it on; a tap on a block of the bar, the dial, the carbon figure, a generator, a cable or a
+  moment in the chart opens its detail.
+- Power map: the fuel buttons along the top filter the map (tap again to clear); a tap on a station or wind farm
+  zooms to it and shows its detail beside the map.
 - Maps: drag any map to look around. A "Back to the train" / "Re-centre" button appears, and the map eases back by
   itself after 30 seconds. The "Map" button (or Claude: "show the satellite map") chooses what maps are drawn over:
   plain (the display's own), street (OpenStreetMap), terrain (OpenTopoMap) or satellite (Esri World Imagery). Those
@@ -130,6 +137,7 @@ its stops. The public OpenStreetMap query servers are often busy; the script ret
 ## Data
 
 Elexon BMRS (generation by fuel, interconnectors, frequency, each unit's planned output and instructions),
+NESO embedded wind estimate (wind farms on local networks, added to the wind figure and to demand),
 Power Station Dictionary (station positions, MIT), NESO licence area outlines (NESO Open Data Licence), NESO Carbon Intensity, Sheffield Solar PV_Live,
 Open-Meteo, National Rail Darwin via the Rail Data Marketplace, Network Rail open data (TRUST train movements),
 NaPTAN station positions (OGL), OpenStreetMap railway lines (ODbL). Attribution is shown on screen.
