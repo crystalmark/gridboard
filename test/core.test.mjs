@@ -350,3 +350,50 @@ test('timetable download that breaks off: an error, not a crash; a damaged file 
   await assert.rejects(schedX.readSchedules(streamX.Readable.from([Buffer.from('this is not a gzip file at all')]), ['2026-12-21']), /header|broke off/);
   const ok = await schedX.readSchedules(streamX.Readable.from([whole]), ['2026-12-21']); assert.equal(ok.lines, 5000);
 });
+test('custom views: ten saves kept, any of them can come back, and so can a deleted view', () => {
+  const s = openStore(mkdtempSync(path.join(tmpdir(), 'gridboard-')));
+  for (let i = 1; i <= 13; i++) assert.ok(s.saveCustom('tides', `<p>${i}</p>`).ok);
+  assert.equal(s.customInfo()[0].earlierVersions, 10);
+  assert.ok(s.restoreCustom('tides', 3).ok); assert.equal(s.readCustom('tides'), '<p>10</p>');
+  assert.ok(s.restoreCustom('tides').ok); assert.equal(s.readCustom('tides'), '<p>13</p>'); // going back is itself reversible
+  assert.match(s.restoreCustom('tides', 11).error, /only 10/);
+  assert.ok(s.deleteCustom('tides').ok); assert.deepEqual(s.listCustom(), []); assert.deepEqual(s.deletedViews(), ['tides']);
+  assert.ok(s.restoreCustom('tides').undeleted); assert.equal(s.readCustom('tides'), '<p>13</p>'); assert.deepEqual(s.deletedViews(), []);
+  assert.match(s.restoreCustom('nothing').error, /no deleted one/);
+});
+test('following a train: the screen goes back to what it showed before, and a train finishing is not an undo step', () => {
+  const s = openStore(mkdtempSync(path.join(tmpdir(), 'gridboard-')));
+  s.saveCustom('tides', '<p>x</p>'); s.update({ view: 'tides' }, 'view');
+  const ends = { from: { crs: 'YRK', name: 'York' }, to: { crs: 'LDS', name: 'Leeds' } };
+  assert.ok(s.follow(ends, 'follow').state); assert.equal(s.get().config.view, 'follow'); assert.equal(s.get().config.viewBefore, 'tides');
+  s.follow({ ...ends, to: { crs: 'HGT', name: 'Harrogate' } }, 'follow another'); assert.equal(s.get().config.viewBefore, 'tides');
+  s.unfollow(); assert.equal(s.get().config.view, 'tides'); assert.equal(s.get().config.follow, null); assert.equal(s.get().config.viewBefore, null);
+  // The view it would go back to has since been deleted: take turns instead.
+  s.follow(ends, 'follow'); s.deleteCustom('tides'); s.follow(ends, 'follow'); s.unfollow(); assert.equal(s.get().config.view, 'auto');
+  // A finished train clears itself quietly: undo then reverses the owner's last change, not the display's.
+  s.update({ theme: 'amber' }, 'theme'); s.follow(ends, 'follow'); const steps = s.get().history.length;
+  s.unfollow('train finished', { quiet: true }); assert.equal(s.get().history.length, steps); assert.equal(s.get().config.follow, null);
+  assert.equal(s.undo().undone, 'follow'); assert.equal(s.get().config.follow, null); assert.equal(s.get().config.theme, 'amber');
+});
+test('extension with the display switched off: still greets Claude, offers display_status, and says what to check', async () => {
+  const { spawn } = await import('node:child_process');
+  const { createServer } = await import('node:net');
+  const port = await new Promise((resolve) => { const n = createServer().listen(0, '127.0.0.1', () => { const { port } = n.address(); n.close(() => resolve(port)); }); }); // a port with nothing on it
+  const run = (lines) => new Promise((resolve) => {
+    const p = spawn(process.execPath, ['extension/server/index.js'], { env: { ...process.env, GRIDBOARD_ADDRESS: `127.0.0.1:${port}`, GRIDBOARD_KEY: 'k', GRIDBOARD_CACHE: mkdtempSync(path.join(tmpdir(), 'gridboard-ext-')) } });
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', () => resolve(out.trim().split('\n').map((l) => JSON.parse(l))));
+    p.stdin.end(lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  });
+  const r = await run([
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'display_status', arguments: {} } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'set_theme', arguments: { theme: 'light' } } },
+  ]);
+  assert.equal(r.length, 4);
+  assert.ok(r[0].result.serverInfo); assert.match(r[0].result.instructions, /display_status/);
+  assert.deepEqual(r[1].result.tools.map((t) => t.name), ['display_status']);
+  assert.match(r[2].result.content[0].text, /127\.0\.0\.1/); assert.ok(!r[2].result.isError);
+  assert.equal(r[3].result.isError, true); assert.match(r[3].result.content[0].text, /switch|wifi|wait/i);
+});

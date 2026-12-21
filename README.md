@@ -152,7 +152,7 @@ The display hands over its own extension, so nothing has to be copied to the com
 2. Open the file. Claude Desktop offers to install it (or: Settings → Extensions).
 3. Enter the display key.
 
-Both the address and the key are on the display: tap the clock, "Claude extension". The file is packed by the
+Both the address and the key are on the display: ⚙, "Claude extension". The file is packed by the
 display from `extension/` each time it is asked for, and holds no key or other secret.
 
 ### Changing the display's own program: "Allow this computer"
@@ -165,7 +165,7 @@ a fix to a built-in view) needs a login to the Pi, and that is given by a tap, n
 3. The display asks "Allow Dad's Mac to log in?". Tap Allow (it stops asking after five minutes).
 4. Claude can now `ssh <user>@gridboard.local`. The program is in `/opt/gridboard`.
 
-Allowed computers are listed on the display (tap the clock), each with Remove. Only a finger on the display can
+Allowed computers are listed on the display (⚙), each with Remove. Only a finger on the display can
 allow or remove one. `pi/install.sh` switches password login off once a key is in place; until then it says so.
 A computer allowed in has full control of the Pi.
 
@@ -173,10 +173,24 @@ A computer allowed in has full control of the Pi.
 them in place and restarts the display. The way back is on the Pi itself (`pi/restore.sh`):
 
 - The display keeps its last saved program beside the running one (`/opt/gridboard-original`).
-- `sudo gridboard-restore` puts it back; the changed files are kept in `/opt/gridboard-changed`.
+- `sudo gridboard-restore` puts it back; the changed files are kept in a dated `/opt/gridboard-changed-…` folder
+  (the newest three; `--list` shows them), so work in progress is never lost to a restore.
 - If the program will not start (five tries in two minutes), the display puts it back by itself.
-- On the display: tap the clock, "Restore saved version".
-- `sudo gridboard-restore --save` makes the running program the saved one, once a change is known to be good.
+- On the display: ⚙, "Restore saved version".
+- `sudo gridboard-restore --save` makes the running program the saved one, once a change is known to be good. The
+  one it replaces is kept as `/opt/gridboard-original-before`.
+- Running `pi/install.sh` again over a display whose program has been changed keeps that version aside first.
+- `CLAUDE.md` (in `/opt/gridboard`) is the briefing for Claude: who the owner is, the rules for changing the
+  program, where everything lives. `computer_access` tells Claude to read it first.
+- A key for a feed added later goes in `/etc/gridboard/extra.env` (`NAME=value`), which the login user may write.
+
+**Custom views are safer still.** Every save keeps the one before (the last ten per view), `restore_view` goes
+back to any of them, and a deleted view can be brought back. `preview` lists what the view itself reports (script
+errors with line numbers, addresses it could not fetch, images that did not load), and `read_data` shows Claude
+what a data route returns right now, so a view is written against the real thing.
+
+**When the display is off.** The extension still starts and answers: it remembers the display's tools from last
+time and adds `display_status`, which says in plain words whether the display can be reached and what to check.
 
 Settings, custom views and keys are never touched by a restore. Still keep an image of the finished card.
 

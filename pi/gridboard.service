@@ -12,6 +12,7 @@ OnFailure=gridboard-restore.service
 User=__USER__
 WorkingDirectory=/opt/gridboard
 EnvironmentFile=/etc/gridboard/env
+EnvironmentFile=-/etc/gridboard/extra.env
 Environment=NODE_ENV=production PORT=3002 GRIDBOARD_DATA=/var/lib/gridboard GRIDBOARD_HOME=/etc/gridboard/home.json XDG_RUNTIME_DIR=/run/user/__UID__ WAYLAND_DISPLAY=wayland-0
 ExecStart=/usr/bin/node server/server.js
 Restart=always

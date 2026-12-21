@@ -327,3 +327,7 @@ h2, #status { font-size:calc(1rem * var(--s)); } #weather { font-size:calc(1.1re
 /* Settings: four short groups side by side in pairs, so the whole sheet shows without scrolling in landscape. */
 .set-grid { display:grid; grid-template-columns:1fr 1fr; column-gap:1.4rem; }
 @media (orientation: portrait) { .set-grid { grid-template-columns:1fr; } }
+
+/* Things to ask, on the help sheet */
+.asks { list-style:none; margin:.6rem 0 .9rem; padding:0; display:grid; grid-template-columns:1fr 1fr; gap:.45rem 1.2rem; font-size:1.25rem; }
+@media (orientation: portrait) { .asks { grid-template-columns:1fr; } }

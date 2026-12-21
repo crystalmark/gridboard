@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "gridboard",
   "display_name": "Gridboard display",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Change what the power grid and trains desk display shows, and add new views to it, by asking Claude.",
   "author": { "name": "Gridboard" },
   "server": {

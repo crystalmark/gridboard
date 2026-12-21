@@ -24,6 +24,11 @@ node_ok || { echo "Node 22 or later is needed; this Pi has $(node -v 2>/dev/null
 command -v npm >/dev/null || apt-get install -y npm
 
 mkdir -p /opt/gridboard /var/lib/gridboard /etc/gridboard
+# Installing over a display whose owner has changed its program: their version is kept aside, never overwritten unseen.
+if [ -d /opt/gridboard-original ] && ! diff -rq -x node_modules /opt/gridboard /opt/gridboard-original >/dev/null 2>&1; then
+  KEPT=/opt/gridboard-changed-$(date +%Y%m%d-%H%M%S); cp -a /opt/gridboard "$KEPT"
+  KEPT_NOTE="NOTE: this display's program had been changed since it was last saved. That version is kept in $KEPT."
+fi
 tar -C "$SRC" --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -cf - . | tar -C /opt/gridboard -xf -
 (cd /opt/gridboard && npm ci --omit=dev --no-audit --no-fund)
 chown -R "$RUN_AS": /var/lib/gridboard
@@ -42,6 +47,9 @@ if [ ! -f /etc/gridboard/env ]; then
   printf 'GRIDBOARD_KEY=%s\n# Free key from raildata.org.uk (Live Departure Board). Without it the trains are samples.\n#RAIL_API_KEY=\n# Free Network Rail open-data account (Train Movements). Without it the train map is a sample.\n#NR_FEED_USER=\n#NR_FEED_PASS=\n' "$KEY" > /etc/gridboard/env
 fi
 chown root:"$RUN_AS" /etc/gridboard/env; chmod 640 /etc/gridboard/env
+# Keys for feeds the owner adds later (see CLAUDE.md): a file of their own, which the login user may write.
+[ -f /etc/gridboard/extra.env ] || printf '# Keys for feeds added to this display, one NAME=value a line. Read in the program as process.env.NAME.\n' > /etc/gridboard/extra.env
+chown "$RUN_AS": /etc/gridboard/extra.env; chmod 600 /etc/gridboard/extra.env
 
 # "Allow this computer": the owner's computer is let in over SSH by a tap on the display, never by a password.
 install -d -m 700 -o "$RUN_AS" -g "$(id -gn "$RUN_AS")" "$HOME_DIR/.ssh"
@@ -89,6 +97,7 @@ grep -qs 'fsck.repair=yes' "$CMDLINE" || echo "NOTE: $CMDLINE does not have fsck
 echo
 echo "Installed. Reboot to start the display:  sudo reboot"
 [ -z "${SSH_NOTE:-}" ] || echo "$SSH_NOTE"
+[ -z "${KEPT_NOTE:-}" ] || echo "$KEPT_NOTE"
 echo "For the card that goes with the display:"
 echo "  Display address: gridboard.local"
 echo "  Display key:     $(grep '^GRIDBOARD_KEY=' /etc/gridboard/env | cut -d= -f2)"

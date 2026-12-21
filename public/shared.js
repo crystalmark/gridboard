@@ -5,6 +5,8 @@ export const THEMES = ['dark', 'light', 'amber'];
 export const ORIENTATIONS = ['landscape', 'portrait', 'landscape-flipped', 'portrait-flipped'];
 export const MAP_LAYERS = ['plain', 'street', 'terrain', 'satellite'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+// The display's data routes a custom view (and Claude, through read_data) may read. Nothing else on the display.
+export const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
 
 export const DEFAULT_CONFIG = {
   view: 'auto',                    // 'grid' | 'trains' | 'auto' (take turns) | the name of a custom view
@@ -13,6 +15,7 @@ export const DEFAULT_CONFIG = {
   schedule: [],                    // [{ from: '06:30', to: '09:30', view: 'trains', days: ['mon', ...] }] first match wins
   station: { crs: 'YRK', name: 'York' },
   destination: null,               // { crs, name }: only show trains calling there
+  viewBefore: null,                // what `view` was before a train was followed, to go back to afterwards
   follow: null,                    // { from: {crs,name}, to: {crs,name} } a journey, { charter: id } a steam special, or { train: id } one live train
   steam: { site: { name: 'York', lat: 53.958, lon: -1.0932 }, miles: 10, alerts: true, tags: {} }, // the steam finder
   followMiles: 9,                  // how many miles the follow map shows from top to bottom
@@ -68,6 +71,7 @@ export function mergeConfig(current, patch, customViews = []) {
       case 'trainRows':
         if (!Number.isInteger(v) || v < 3 || v > 10) return bad('trainRows must be a whole number from 3 to 10.');
         c.trainRows = v; break;
+      case 'viewBefore': c.viewBefore = v === 'auto' || (typeof v === 'string' && v !== 'follow' && viewOk(v)) ? v : null; break;
       case 'follow':
         if (v === null) { c.follow = null; break; }
         if (typeof v?.charter === 'string' && /^[\w-]{2,20}$/.test(v.charter)) { c.follow = { charter: v.charter }; break; }

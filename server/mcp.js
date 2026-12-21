@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { execFile } from 'node:child_process';
-import { VIEWS, PANELS, THEMES, DAYS, ORIENTATIONS, MAP_LAYERS, londonNow, resolveView } from '../public/shared.js';
+import { VIEW_MAY_READ, VIEWS, PANELS, THEMES, DAYS, ORIENTATIONS, MAP_LAYERS, londonNow, resolveView } from '../public/shared.js';
 import { findStation, STATIONS } from './stations.js';
 import { gridSnapshot, frequency } from './sources.js';
 import { departures } from './trains.js';
@@ -17,7 +17,8 @@ import { trainAt } from '../public/shared.js';
 const INSTRUCTIONS = `This is a small desk display (7-inch touch screen on a Raspberry Pi, 1280×720 landscape or 720×1280 portrait) that shows Britain's live power grid and a railway departure board.
 Its owner changes it by asking you. Use the set_* tools for settings; every change shows on the screen within about ten seconds and can be reversed with undo.
 After a change, call preview to check what the screen shows and tell the owner in plain words what changed.
-For something the built-in views cannot do, write a custom view: read view_guide first, save it with save_view, show it with set_view, and look at it with preview. Custom views cannot damage the built-in ones; if one looks wrong, fix it, restore_view or delete_view.
+For something the built-in views cannot do, write a custom view: read view_guide first, check the data with read_data, save it with save_view, show it with set_view, and look at it with preview, which also reports the view's own errors. Custom views cannot damage the built-in ones; if one looks wrong, fix it, restore_view (each view keeps its last ten saves, and a deleted view can be brought back) or delete_view.
+The owner is 80 and is not a programmer: no jargon, no code in replies unless asked, and never ask them to open a terminal, edit a file or use GitHub. If a tool says the display cannot be reached, call display_status (if you have it) and pass on what it says to check.
 Times in schedules are UK local time, 24-hour.
 Almost everything the owner asks for is a setting or a custom view. Only changing the display's own program (a new background feed, a fix to a built-in view, an update) needs a login to the display itself: see allow_computer. Do not reach for that when a custom view would do.`;
 
@@ -32,21 +33,25 @@ A custom view is ONE self-contained HTML document (inline CSS and JavaScript, no
 - It runs for weeks without a reload: refresh data on a timer (setInterval), never rely on a page reload, and survive a failed fetch by keeping the last good data on screen.
 
 ## Data
-The Pi serves these (fetch them with a relative address like "/api/grid"; they allow any origin):
-- /api/grid → { dataAt, totalMw, exportsMw, mix:[{key,label,mw,pct}] (wind, solar, gas, nuclear, biomass, hydro, storage, imports, other), interconnectors:[{country,mw,links:[{name,mw}]}] (positive = importing), carbon:{national:{forecast,actual,index,estimate (only when NESO's service is down: worked out from the mix; say it is an estimate)},region:{name,forecast,index}|null}, history:[{t, wind, solar, gas, ...}] (24 h, half-hourly, MW), weather:{place,tempC,windMph,windDeg,cloudPct,rainMm,code}, stale:[] }. Refresh every 60 s or slower.
+The display serves these (fetch them with a relative address like "/api/grid"). Before writing code against one, call read_data to see what it returns right now. Any figure can be null when its source is down (NESO's carbon service often is): write x ?? "–", never assume a number, and check an array has rows before using row 0.
+- /api/grid → { dataAt, totalMw, exportsMw, embeddedWindMw, mix:[{key,label,mw,pct}] (wind, solar, gas, nuclear, biomass, hydro, storage, imports, other), interconnectors:[{country,mw,links:[{name,mw}]}] (positive = importing), carbon:{national:{forecast,actual,index,estimate (only when NESO's service is down: worked out from the mix; say it is an estimate)},region:{name,forecast,index}|null} (forecast, actual and index are null while the estimate is in use; region is null when NESO is down), history:[{t, wind, solar, gas, ...}] (24 h, half-hourly, MW), weather:{place,tempC,windMph,windDeg,cloudPct,rainMm,code}, stale:[] (names of the parts that are out of date, e.g. "carbon") }. Refresh every 60 s or slower.
 - /api/freq → { latest:{t,hz}, points:[{t,hz}] } (20 minutes at 15-second steps). Refresh every 15 s or slower.
 - /api/trains?station=SKI&to=LDS&rows=8 → { station:{crs,name}, services:[{due,expected,status (ontime|late|cancelled|unknown),destination,platform,operator,coaches,reason,calls:[{name,time}]}], messages:[], sample } (sample:true means made-up trains because no rail key is installed: say so on screen). Refresh every 30 s or slower.
-- /api/rail → the national picture: { sample, centre:{name,lat,lon}, trains:[[lat,lon,code,lat2,lon2,id]] (code 0 on time, 1 5+ min late, 2 15+ min late, 3 freight; lat2,lon2 is where it will be 40 seconds after the positions were worked out, age ms ago, so a view can move the dot between the two), stats:{moving,movingAnHourAgo,passenger,onTime,onTimePct,late15,avgLate15,cancelledToday,cancelledPct}, series:[{t,passenger,freight}] (today, every 10 min), disruption:{level,where,count,text}|null }. /api/rail/stations → { stations:[[lat,lon]], labels:[{name,lat,lon}] } for drawing a map. Refresh /api/rail every 20 s or slower.
-- /api/follow → the train being followed (after follow_train): { configured, sample, now, train:{title,operator,lateMin,calls:[{name,lat,lon,t}]} } with t in epoch ms.
-- /api/power → the power map's data: { plants:[{i,name,lat,lon,fuel (gas|nuclear|biomass|hydro|storage|wind|battery),cap,mw,cut}] (cut = MW a unit has been told to turn down), curtailedMw, cables:[{name,country,mw,at:[lat,lon,lat2,lon2]}], regions:[{id,name,operator,intensity,index}], skies:[[lat,lon,windMph,windDeg,cloudPct]] }. /api/power/regions → [{id, rings:[[lat,lon,lat,lon,…]]}], the outlines of the 14 electricity regions, for drawing a map of Britain. Refresh /api/power every 60 s or slower.
-- /api/config → the current settings.
-A view can only reach the outside world over https (never http, and never anything on the home network), and can read from the display only the /api routes listed here: the display's own controls (wifi, keys, allowing a computer in) are closed to views. A view may also fetch other free, key-less public APIs that allow cross-origin requests (Open-Meteo for weather and tides, the Carbon Intensity API, the Environment Agency flood and river-level API, and live power cuts from the two network operators that need no key: https://northernpowergrid.opendatasoft.com/api/explore/v2.1/catalog/datasets/live-power-cuts-data/records?limit=100 (Yorkshire and the North East: fields include area, postcode, lat, lng, totalconfirmedpowercut, reason, estimatedtimetillresolution) and https://ukpowernetworks.opendatasoft.com/api/explore/v2.1/catalog/datasets/ukpn-live-faults/records?limit=100 (London, East and South East). The other four operators need a key, so a power cuts view covers only those regions and must say so on screen). No API keys or personal details in a view. No external scripts or fonts: everything inline. The one exception for images: photographs from Wikipedia (https://en.wikipedia.org/api/rest_v1/page/summary/<Article_title> → { extract, thumbnail:{source} }, no key) may be shown with an <img>, credited on screen to Wikipedia / Wikimedia Commons; if no article clearly matches, show no photograph rather than a wrong one, and the view must still work when the image fails to load. The display does not know which actual unit or locomotive is working a train (only headcode, operator and journey), so a picture of a train is of the kind normally used and must say so; a steam special tagged with its locomotive is the exception.
+- /api/rail → the national picture: { sample, centre:{name,lat,lon}, trains:[[lat,lon,code,lat2,lon2,id]] (code 0 on time, 1 5+ min late, 2 15+ min late, 3 freight, 4 cancelled, 5 steam or special; id can be null; lat2,lon2 is where it will be 40 seconds after the positions were worked out, age ms ago, so a view can move the dot between the two), stats:{moving,movingAnHourAgo,passenger,onTime,onTimePct,late15,avgLate15,cancelledToday,cancelledPct}, series:[{t,passenger,freight}] (today, every 10 min), disruption:{level,where,count,maxLate,text}|null, age (ms since the positions were worked out) } (movingAnHourAgo and cancelledPct are null until there is enough history). /api/rail/train?id=<id> → one train: { headcode, operator, from, to, departs, place, lat, lon, lateMin, kind, next:{name,at}, canFollow } (404 once it has finished). /api/rail/tracks?lat=53.96&lon=-2.02&km=20 → { lines:[[lat,lon,lat2,lon2]] }, the railway near a point.. /api/rail/stations → { stations:[[lat,lon]], labels:[{name,lat,lon}] } for drawing a map. Refresh /api/rail every 20 s or slower.
+- /api/follow → the train being followed (after follow_train): { configured (false, with nothing else, when no train is being followed), sample, now, train:{title,operator,lateMin,calls:[{name,lat,lon,t}]} } with t in epoch ms; train is null when none on that journey is showing.
+- /api/power → the power map's data: { plants:[{i,name,lat,lon,fuel (gas|nuclear|biomass|hydro|storage|wind|battery),cap,mw,cut,reported}] (cut = MW a unit has been told to turn down), curtailedMw, cables:[{name,country,mw,at:[lat,lon,lat2,lon2]}], regions:[{id,name,operator,intensity,index}] (intensity and index are missing when NESO is down), skies:[[lat,lon,windMph,windDeg,cloudPct]] }. /api/power/regions → [{id, rings:[[lat,lon,lat,lon,…]]}], the outlines of the 14 electricity regions, for drawing a map of Britain. /api/power/plant?i=<i> → { name, fuel, cap, units, history:[{t,mw}] (24 h), stale }. Refresh /api/power every 60 s or slower.
+- /api/steam → steam and special trains: { sample, now, site:{name,lat,lon}, miles, charters:[{id,headcode,name,operator,locomotive,title,state (waiting|unseen|moving|…),lat,lon,lateMin,from,to,starts (epoch ms),nextPlace,milesAway,hasRoute,route:[[lat,lon]]}] (name, operator and locomotive are often null), alert:{text}|null }. Refresh every 60 s or slower.
+- /api/station?name=Leeds → { station:{name,lat,lon,crs}, board:{ as /api/trains }, steam:[] } for any station by name or code.
+- /api/config → { version, config:{ theme, accent, textSize, orientation, view, station:{crs,name}, destination, place:{name,lat,lon}, postcode, steam:{site,miles}, follow, message, … }, customViews:[] }. The settings are under .config, not at the top. Use place for "where the display lives" instead of writing a town into the view.
+A view can only reach the outside world over https (never http, and never anything on the home network), and can read from the display only the /api routes listed here: the display's own controls (wifi, keys, allowing a computer in) are closed to views. A view may also fetch other free, key-less public APIs that allow cross-origin requests (Open-Meteo for weather and tides, the Carbon Intensity API, the Environment Agency flood and river-level API, and live power cuts from the two network operators that need no key: https://northernpowergrid.opendatasoft.com/api/explore/v2.1/catalog/datasets/live-power-cuts-data/records?limit=100 (Yorkshire and the North East: fields include area, postcode (a list), lat, lng, totalconfirmedpowercut, reason, natureofoutage, estimatedtimetillresolution, loggedtime) and https://ukpowernetworks.opendatasoft.com/api/explore/v2.1/catalog/datasets/ukpn-live-faults/records?limit=100 (London, East and South East: fields include incidentreference, powercuttype, nocustomeraffected, postcodesaffected (one string), incidentcategorycustomerfriendlydescription, estimatedrestorationdate (often null), operatingzone, geopoint:{lat,lon}). Both answer { total_count, results:[…] } with at most 100 rows a request and often more cuts than that: ask only for those near the display by adding &where=within_distance(geopoint, geom'POINT(<lon> <lat>)', 40km) (longitude first), or page with &offset=100. The other four operators need a key, so a power cuts view covers only those regions and must say so on screen). No API keys or personal details in a view. No external scripts or fonts: everything inline. The one exception for images: photographs from Wikipedia (https://en.wikipedia.org/api/rest_v1/page/summary/<Article_title> → { extract, thumbnail:{source} }, no key) may be shown with an <img>, credited on screen to Wikipedia / Wikimedia Commons; if no article clearly matches, show no photograph rather than a wrong one, and the view must still work when the image fails to load. The display does not know which actual unit or locomotive is working a train (only headcode, operator and journey), so a picture of a train is of the kind normally used and must say so; a steam special tagged with its locomotive is the exception.
 
 ## Not available
 No cookies or localStorage (the frame is sandboxed), no pop-ups, no sound unless the owner asks.
 
 ## Working method
-save_view → set_view → preview (a photograph of the screen) → adjust. Keep the name short and lower-case ("tides", "river-levels").`;
+read_data for each route the view will use → save_view → set_view → preview → adjust. preview gives a photograph of the screen where the display can take one, and always lists what the view itself has reported since it was saved: script errors with their line, addresses it could not fetch or was refused, images that did not load. "No errors reported" plus a photograph that looks right is the test; a blank screen with no errors usually means the script is waiting on data that never came.
+Every save keeps the one before (the last ten), so a change that makes things worse is one restore_view away: say so to the owner rather than rewriting from memory.
+Keep the name short and lower-case ("tides", "river-levels"). To add the view alongside the others rather than in place of them, use set_view with view "auto" and rotate_views listing every view that should take a turn.`;
 
 const text = (t) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t, null, 2) }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
@@ -78,13 +83,13 @@ export function createMcp({ store, device, access }) {
         if (r.already) return text(`This computer is already allowed. Log in with: ssh ${r.user}@${r.address}`);
         return text(`The display is now asking "Allow ${r.name} to log in?" on its screen (it can take ten seconds to appear). Ask the owner to tap Allow on the display within ${r.minutes} minutes, then call computer_access. Key fingerprint, should they want to compare: ${r.fingerprint}`);
       });
-    tool('computer_access', 'Whether the display is waiting for the owner to answer allow_computer, what they last answered, which computers are allowed to log in, and how to log in. Removing a computer is done on the display itself (tap the clock).', {}, async () => {
+    tool('computer_access', 'Whether the display is waiting for the owner to answer allow_computer, what they last answered, which computers are allowed to log in, and how to log in. Removing a computer is done on the display itself (tap ⚙).', {}, async () => {
       const s = access.status();
-      return text({ ...s, login: `ssh ${s.login.user}@${s.login.address}`, onceIn: 'The program is plain files in /opt/gridboard: edit them in place over SSH (no build step, no repository; do not introduce either, and do not ask the owner to use git or GitHub). Its settings and custom views are in /var/lib/gridboard. After a change: sudo systemctl restart gridboard, then check with preview. THE WAY BACK: the display keeps its last saved program. If a change goes wrong run: sudo gridboard-restore (the changed files are kept in /opt/gridboard-changed); the display also does this by itself if the program will not start, and the owner can tap the clock, then Restore. Once the owner is happy with a change, run: sudo gridboard-restore --save, so that it becomes the saved program. Never change /etc/gridboard/env or read the files of secrets.' });
+      return text({ ...s, login: `ssh ${s.login.user}@${s.login.address}`, onceIn: 'FIRST read /opt/gridboard/CLAUDE.md on the display: it says how the program is laid out and the rules for changing it. In short: the program is plain files in /opt/gridboard, edited in place over SSH (no build step, no repository; do not introduce either, and do not ask the owner to use git or GitHub). Settings and custom views are in /var/lib/gridboard. After a change: sudo systemctl restart gridboard, then check with preview. THE WAY BACK: the display keeps its last saved program. If a change goes wrong run: sudo gridboard-restore (the changed files are kept in a dated /opt/gridboard-changed-… folder, so the work is not lost); the display also does this by itself if the program will not start, and the owner can tap ⚙ on the screen, then Restore. Once the owner is happy with a change, run: sudo gridboard-restore --save, so that it becomes the saved program. A key for a new feed goes in /etc/gridboard/extra.env; never change /etc/gridboard/env or read the files of secrets.' });
     }, { readOnlyHint: true });
   }
 
-  tool('set_view', 'Choose what the screen shows when no schedule rule applies: "grid", "power" (the power station map), "trains", "steam", a custom view by name, or "auto" to take turns. With "auto", rotate_seconds sets how long each stays up and rotate_views which views take turns.',
+  tool('set_view', 'Choose what the screen shows when no schedule rule applies: "grid", "power" (the power station map), "trains", "steam", a custom view by name, or "auto" to take turns. Naming one view shows only that view, all the time; to add a view to the ones already taking turns, use "auto" with rotate_views. With "auto", rotate_seconds sets how long each stays up and rotate_views which views take turns.',
     { view: z.string(), rotate_seconds: z.number().optional(), rotate_views: z.array(z.string()).optional() },
     async ({ view, rotate_seconds, rotate_views }) => done(store.update({ view, ...(rotate_seconds ? { rotateSeconds: rotate_seconds } : {}), ...(rotate_views ? { rotateViews: rotate_views } : {}) }, `view → ${view}`), `The default view is now "${view}".`));
 
@@ -121,7 +126,7 @@ export function createMcp({ store, device, access }) {
         if (!f.station) return fail(f.matches.length ? `"${q}" could be: ${f.matches.map((m) => `${m.name} (${m.crs})`).join(', ')}. Which one?` : `I don't know a station called "${q}". Give its three-letter National Rail code instead.`);
         ends[k] = f.station;
       }
-      const r = store.update({ follow: ends, view: 'follow', ...(zoom_miles ? { followMiles: zoom_miles } : {}) }, `follow ${ends.from.name} to ${ends.to.name}`);
+      const r = store.follow(ends, `follow ${ends.from.name} to ${ends.to.name}`, zoom_miles ? { followMiles: zoom_miles } : {});
       if (r.error) return fail(r.error);
       const snap = await followSnapshot(store.get().config).catch(() => null);
       const t = snap?.train;
@@ -165,10 +170,10 @@ export function createMcp({ store, device, access }) {
       const c = q ? snap.charters.find((x) => x.id.toUpperCase() === q) || snap.charters.filter((x) => x.headcode === q).sort((a, b) => (a.state === 'waiting') - (b.state === 'waiting'))[0] : snap.charters.find((x) => x.state !== 'waiting' && x.state !== 'unseen' && x.hasRoute) || snap.charters.find((x) => x.hasRoute);
       if (!c) return fail(q ? `No charter called ${q} is running. Use steam_trains to see what is.` : 'No steam or special trains are running at the moment.');
       if (!c.hasRoute) return fail(`${c.headcode} is not in today's schedule (a very late plan), so its route is not known. The steam view shows where it is and the way it has come.`);
-      const r = store.update({ follow: { charter: c.id }, view: 'follow', ...(zoom_miles ? { followMiles: zoom_miles } : {}) }, `follow ${c.headcode}`);
+      const r = store.follow({ charter: c.id }, `follow ${c.headcode}`, zoom_miles ? { followMiles: zoom_miles } : {});
       return done(r, `The screen is now following ${c.headcode} ${c.name || ''}, ${c.from} to ${c.to}${c.state === 'unseen' ? ' (not yet reported by the live feed, so it may not be running)' : ''}.${steamNote(snap)} Say "stop following" to go back.`);
     });
-  tool('stop_following', 'Stop following a train and go back to taking turns between the grid and the trains.', {}, async () => done(store.update({ follow: null, ...(store.get().config.view === 'follow' ? { view: 'auto' } : {}) }, 'stop following'), 'No longer following a train.'));
+  tool('stop_following', 'Stop following a train and go back to what the screen was showing before.', {}, async () => done(store.unfollow(), 'No longer following a train.'));
 
   tool('set_panels', `Show or hide parts of the grid view. Panels: ${PANELS.join(', ')}. Only the ones you name change.`,
     { panels: z.record(z.string(), z.boolean()) },
@@ -182,14 +187,16 @@ export function createMcp({ store, device, access }) {
     { postcode: z.string().optional(), place_name: z.string().optional(), lat: z.number().optional(), lon: z.number().optional() },
     async ({ postcode, place_name, lat, lon }) => done(store.update({ ...(postcode ? { postcode } : {}), ...(place_name ? { place: { name: place_name, lat, lon } } : {}) }, 'location'), 'The location is updated.'));
 
-  tool('undo', 'Reverse the most recent settings change (up to 20 steps back, one per call).', {}, async () => { const r = store.undo(); if (r.error) return fail(r.error); return text(/^deleted view/.test(r.undone || '') ? 'The settings are back to how they were before that view was deleted, but a deleted view itself cannot be brought back.' : `Undone: ${r.undone || 'the last change'}.`); });
+  tool('undo', 'Reverse the most recent settings change (up to 20 steps back, one per call).', {}, async () => { const r = store.undo(); if (r.error) return fail(r.error); return text(/^deleted view/.test(r.undone || '') ? 'The settings are back to how they were before that view was deleted. The view itself comes back with restore_view.' : `Undone: ${r.undone || 'the last change'}.`); });
   tool('reset_to_defaults', 'Put every setting back to how the display arrived. Custom views are kept. Can be undone.', {}, async () => done(store.reset(), 'All settings are back to their defaults.'), { destructiveHint: true });
 
   tool('preview', 'Look at the display: a photograph of the screen as it is now (when the display can take one), with what it is showing and the live figures behind it.', {}, async () => {
     const s = store.get(), c = s.config;
     const showing = device.status(s.version);
-    const view = showing.view || resolveView(c);
-    const lines = [`Screen: ${showing.summary}`, `View due now: ${resolveView(c)} (UK time ${londonNow().hhmm}).`];
+    const due = resolveView(c);
+    const view = !VIEWS.includes(due) ? due : showing.view || due; // a custom view due now is the one being worked on, even if the screen has not caught up
+    const lines = [`Screen: ${showing.summary}`, `View due now: ${due} (UK time ${londonNow().hhmm}).`];
+    if (showing.on && showing.view !== due && due !== 'auto') lines.push(`The screen has not switched to "${due}" yet: it checks every ten seconds (or the owner has tapped another tab, which lasts two minutes). Preview again shortly.`);
     try {
       if (view === 'steam') {
         const snap = steamSnapshot(c);
@@ -200,6 +207,12 @@ export function createMcp({ store, device, access }) {
       } else if (view === 'trains') {
         const b = await departures({ station: c.station, destination: c.destination, rows: c.trainRows });
         lines.push(`${b.station.name} departures${b.sample ? ' (SAMPLE trains: no rail key installed)' : ''}:`, ...b.services.map((x) => `  ${x.due} ${x.destination} plat ${x.platform || '-'} ${x.expected}`));
+      } else if (!VIEWS.includes(view)) {
+        let n = device.notes?.(view) || { loadedAt: 0, notes: [] };
+        // A view that has only just loaded has not had time to report its errors: give it a few seconds.
+        if (n.loadedAt && Date.now() - n.loadedAt < 5000) { await new Promise((r) => setTimeout(r, 5000 - (Date.now() - n.loadedAt))); n = device.notes(view); }
+        lines.push(`Custom view "${view}": ${n.loadedAt ? `loaded on the screen ${Math.max(0, Math.round((Date.now() - n.loadedAt) / 1000))} seconds ago` : 'the screen has not reported loading it since it was saved (wait ten seconds and preview again; if it still has not, the HTML may be broken)'}.`);
+        lines.push(n.notes.length ? `The view reported ${n.notes.length} problem${n.notes.length > 1 ? 's' : ''}:` : 'No errors reported by the view.', ...n.notes.map((x) => `  ${x.times > 1 ? x.times + '× ' : ''}${x.text}`));
       } else {
         const [g, f] = await Promise.all([gridSnapshot(c), frequency()]);
         lines.push(`Grid: ${(g.totalMw / 1000).toFixed(1)} GW; ${g.mix.filter((m) => m.mw).map((m) => `${m.label} ${m.pct.toFixed(0)}%`).join(', ')}; ${f.latest ? f.latest.hz.toFixed(3) + ' Hz' : 'no frequency'}; ${g.carbon.national ? (g.carbon.national.actual ?? g.carbon.national.forecast ?? `about ${g.carbon.national.estimate} (estimated: NESO's figure is unavailable)`) + ' gCO2/kWh' : ''}`);
@@ -211,13 +224,32 @@ export function createMcp({ store, device, access }) {
 
   // Custom views ---------------------------------------------------------------------------------------------------
   tool('view_guide', 'How to write a custom view for this display: screen size, style, the data it can read. Read this before save_view.', {}, async () => text(VIEW_GUIDE), { readOnlyHint: true });
-  tool('list_views', 'The built-in views and the custom views that have been added.', {}, async () => text({ builtIn: VIEWS, custom: store.customInfo(), stationsKnownByName: STATIONS.length }), { readOnlyHint: true });
+  tool('list_views', 'The built-in views, the custom views that have been added (with how many earlier versions each has kept), and deleted views that restore_view can bring back.', {}, async () => text({ builtIn: VIEWS, custom: store.customInfo(), deleted: store.deletedViews(), takingTurns: store.get().config.view === 'auto' ? store.get().config.rotateViews : null, stationsKnownByName: STATIONS.length }), { readOnlyHint: true });
   tool('read_view', 'The HTML of a custom view, to change it.', { name: z.string() }, async ({ name }) => { const h = store.readCustom(name); return h == null ? fail(`There is no custom view called "${name}".`) : text(h); }, { readOnlyHint: true });
-  tool('save_view', 'Add a custom view, or replace one of the same name (the version it replaces is kept for restore_view). html is one complete self-contained HTML document: see view_guide. It does not appear until chosen with set_view or a schedule.',
+  tool('read_data', 'What one of the display\'s data routes returns right now, exactly as a custom view would receive it (long lists are cut to their first rows). Use it before writing a view, and when a view shows blanks. path is one of the routes in view_guide, e.g. "/api/grid", "/api/trains?station=LDS&rows=4", "/api/config".',
+    { path: z.string() },
+    async ({ path: p }) => {
+      if (!p.startsWith('/')) p = '/' + p;
+      if (!VIEW_MAY_READ.test(p) || p.includes('..')) return fail(`A view cannot read "${p}". The routes it can read are listed in view_guide.`);
+      let r; try { r = await device.read(p); } catch (e) { return fail(`The display's program did not answer for ${p}: ${e.message}`); }
+      let j; try { j = JSON.parse(r.body); } catch { return fail(`${p} answered ${r.status} with something that is not JSON.`); }
+      // Enough of each list to see its shape, with the real length noted.
+      const cut = (v, depth = 0) => (Array.isArray(v) ? (v.length > 4 && !(depth > 1 && v.every((x) => typeof x !== 'object')) ? [...v.slice(0, 3).map((x) => cut(x, depth + 1)), `… ${v.length - 3} more (${v.length} in all)`] : v.map((x) => cut(x, depth + 1))) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cut(x, depth + 1)])) : v);
+      const out = JSON.stringify(cut(j), null, 1);
+      return { content: [{ type: 'text', text: `${p} → ${r.status}\n${out.length > 14000 ? out.slice(0, 14000) + '\n… (cut short)' : out}` }], isError: r.status >= 400 };
+    }, { readOnlyHint: true });
+  tool('save_view', 'Add a custom view, or replace one of the same name (the last ten saves are kept for restore_view). html is one complete self-contained HTML document: see view_guide. It does not appear until chosen with set_view or a schedule.',
     { name: z.string(), html: z.string() },
-    async ({ name, html }) => { const r = store.saveCustom(name, html); return r.error ? fail(r.error) : text(`Saved the view "${name}". Use set_view to show it, then preview to check it.`); });
-  tool('restore_view', 'Swap a custom view back to the version before its last save.', { name: z.string() }, async ({ name }) => { const r = store.restoreCustom(name); return r.error ? fail(r.error) : text(`"${name}" is back to its earlier version.`); });
-  tool('delete_view', 'Remove a custom view for good. It is taken out of the schedule and rotation too.', { name: z.string() }, async ({ name }) => { const r = store.deleteCustom(name); return r.error ? fail(r.error) : text(`Deleted the view "${name}".`); }, { destructiveHint: true });
+    async ({ name, html }) => {
+      const r = store.saveCustom(name, html); if (r.error) return fail(r.error);
+      device.clearNotes?.(name);
+      const c = store.get().config, turns = [...new Set([...c.rotateViews, name])];
+      const shown = c.view === name || (c.view === 'auto' && c.rotateViews.includes(name)) || c.schedule.some((x) => x.view === name);
+      return text(`Saved the view "${name}".${shown ? ' The screen reloads it within about ten seconds.' : ` It is not on the screen yet. To add it alongside the others: set_view {"view":"auto","rotate_views":${JSON.stringify(turns)}}. To show only it: set_view {"view":"${name}"} (ask the owner which they want; replacing everything is rarely it).`} Then call preview: it shows the screen and any errors the view reports.${r.isNew ? '' : ' If this made it worse, restore_view puts back the save before.'}`);
+    });
+  tool('restore_view', 'Put a custom view back to an earlier save (back: 1 is the save before this one, 2 the one before that; ten are kept), or bring back a deleted view. What is on show now is kept first, so this can itself be reversed.', { name: z.string(), back: z.number().int().min(1).max(10).optional() },
+    async ({ name, back }) => { const r = store.restoreCustom(name, back || 1); if (r.error) return fail(r.error); device.clearNotes?.(name); return text(r.undeleted ? `"${name}" is back. It is not on the screen until chosen with set_view.` : `"${name}" is back to its earlier version. Call preview to check it.`); });
+  tool('delete_view', 'Remove a custom view. It is taken out of the schedule and rotation too. restore_view can bring the view back (until another of the same name is deleted).', { name: z.string() }, async ({ name }) => { const r = store.deleteCustom(name); return r.error ? fail(r.error) : text(`Deleted the view "${name}". (restore_view brings it back.)`); }, { destructiveHint: true });
   return server;
 }
 

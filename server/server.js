@@ -58,7 +58,13 @@ const BACKDROP = JSON.stringify({ stations: GEO.map((g) => [g[2], g[3], g[1]]), 
 
 // What the screen last told us: which settings version it has applied and which view is up.
 const seen = { at: 0, version: 0, view: null };
+// What each custom view has reported about itself since it was last saved (see BRIDGE): for Claude, who cannot see
+// the screen's console.
+const viewNotes = new Map();
 const device = {
+  notes: (name) => viewNotes.get(name) || { loadedAt: 0, notes: [] },
+  clearNotes: (name) => viewNotes.delete(name),
+  read: async (p) => { const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { 'x-gridboard-view': '1' }, signal: AbortSignal.timeout(25_000) }); return { status: r.status, body: await r.text() }; },
   status(version) {
     const age = Math.round((Date.now() - seen.at) / 1000);
     if (!seen.at || age > 60) return { on: false, view: null, summary: seen.at ? `not heard from for ${age} seconds: it may be off or restarting` : 'not heard from since the display started' };
@@ -92,7 +98,7 @@ const CUSTOM_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsaf
 
 // A sandboxed page cannot be relied on to reach the Pi's own /api/ itself, so its fetch('/api/…') calls are passed to
 // the display page around it, which makes them and hands the answer back. Calls to anywhere else are untouched.
-const BRIDGE = String.raw`<script>(()=>{if(parent===window)return;const w=new Map();let n=0;addEventListener('message',e=>{const m=e.data;if(!m||!m.gridboardReply)return;const r=w.get(m.id);if(!r)return;w.delete(m.id);m.error?r.reject(new TypeError(m.error)):r.resolve(new Response(m.body,{status:m.status,headers:{'content-type':'application/json'}}))});const f=window.fetch.bind(window);window.fetch=(u,o)=>{const s=String(u&&u.url||u);const m=s.match(/^(?:https?:\/\/[^\/]+)?(\/api\/[^#]*)/);if(!m||(m[0]!==m[1]&&!s.startsWith(location.origin)))return f(u,o);return new Promise((resolve,reject)=>{const id=++n;w.set(id,{resolve,reject});parent.postMessage({gridboardFetch:m[1],id},'*');setTimeout(()=>{if(w.delete(id))reject(new TypeError('The display did not answer'))},20000)})}})()</script>`;
+const BRIDGE = String.raw`<script>(()=>{if(parent===window)return;const say=m=>{try{parent.postMessage(m,'*')}catch(e){}};const str=x=>{try{return x&&x.message||(typeof x==='object'?JSON.stringify(x):String(x))}catch(e){return String(x)}};const note=t=>say({gridboardNote:String(t).slice(0,300)});addEventListener('error',e=>{const t=e.target;if(t&&t!==window&&(t.src||t.href))note('Could not load '+(t.src||t.href));else note((e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':''))},true);addEventListener('unhandledrejection',e=>note('Unhandled: '+str(e.reason)));addEventListener('securitypolicyviolation',e=>note('Blocked by the display ('+e.violatedDirective+'): '+(e.blockedURI||'inline')));const ce=console.error.bind(console);console.error=(...a)=>{ce(...a);note('console.error: '+a.map(str).join(' '))};addEventListener('load',()=>say({gridboardLoaded:true}));const w=new Map();let n=0;addEventListener('message',e=>{const m=e.data;if(!m||!m.gridboardReply)return;const r=w.get(m.id);if(!r)return;w.delete(m.id);if(m.error){note(r.u+': '+m.error);r.reject(new TypeError(m.error))}else{if(m.status>=400)note(r.u+' answered '+m.status);r.resolve(new Response(m.body,{status:m.status,headers:{'content-type':'application/json'}}))}});const f=window.fetch.bind(window);window.fetch=(u,o)=>{const s=String(u&&u.url||u);const m=s.match(/^(?:https?:\/\/[^\/]+)?(\/api\/[^#]*)/);if(!m||(m[0]!==m[1]&&!s.startsWith(location.origin)))return f(u,o).then(r=>{if(!r.ok)note(s+' answered '+r.status);return r},e=>{note('Could not fetch '+s+': '+str(e));throw e});return new Promise((resolve,reject)=>{const id=++n;w.set(id,{resolve,reject,u:m[1]});say({gridboardFetch:m[1],id});setTimeout(()=>{if(w.delete(id)){note(m[1]+': the display did not answer');reject(new TypeError('The display did not answer'))}},20000)})}})()</script>`;
 const withBridge = (html) => { const m = html.match(/<head[^>]*>/i) || html.match(/<html[^>]*>/i) || html.match(/<!doctype[^>]*>/i); const at = m ? m.index + m[0].length : 0; return html.slice(0, at) + BRIDGE + html.slice(at); };
 
 const ownAddress = () => `${os.hostname().replace(/\.local$/, '')}.local`;
@@ -163,11 +169,25 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 405, { error: 'not allowed' });
     }
+    if (p === '/api/view/note' && req.method === 'POST') {
+      if (!fromScreen(req)) return json(res, 404, { error: 'not found' });
+      let b; try { b = JSON.parse(await readBody(req, 8000)); } catch { b = {}; }
+      if (!store.listCustom().includes(b.view)) return json(res, 200, { ok: false });
+      const v = viewNotes.get(b.view) || { loadedAt: 0, notes: [] }; viewNotes.set(b.view, v);
+      if (b.loaded) v.loadedAt = Date.now();
+      for (const t of Array.isArray(b.notes) ? b.notes.slice(0, 20) : []) {
+        if (typeof t !== 'string') continue;
+        const had = v.notes.find((n) => n.text === t);
+        if (had) { had.times += 1; had.at = Date.now(); } else v.notes.push({ text: t.slice(0, 300), times: 1, at: Date.now() });
+      }
+      v.notes = v.notes.slice(-20);
+      return json(res, 200, { ok: true });
+    }
     if (p === '/api/steam/follow' && req.method === 'POST') {
       // A tap on a steam train (its alert, or its row in the list) on the display's own screen.
       if (!fromScreen(req)) return json(res, 404, { error: 'not found' });
       let b; try { b = JSON.parse(await readBody(req, 200)); } catch { b = {}; }
-      const r = store.update({ follow: { charter: String(b.id || '') }, view: 'follow' }, 'follow a steam train');
+      const r = store.follow({ charter: String(b.id || '') }, 'follow a steam train');
       return json(res, 200, { ok: !r.error });
     }
     if (p === '/api/act' && req.method === 'POST') {
@@ -180,9 +200,10 @@ const server = http.createServer(async (req, res) => {
       if (b.do === 'accessRemove') return json(res, 200, access.remove(String(b.fingerprint || '')));
       let patch = null, why = ''; const s = store.get();
       if (b.do === 'station') { const x = st(b.name); if (x) { patch = { station: x, destination: null }; why = `station ${x.name}`; } }
-      if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow' }; why = `follow ${from.name} to ${to.name}`; } }
-      if (b.do === 'followTrain') { const t = trainById(String(b.id || '')); if (t?.canFollow) { patch = { follow: { train: t.id }, view: 'follow' }; why = `follow ${t.headcode}`; } }
-      if (b.do === 'unfollow') { patch = { follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }; why = 'stop following'; }
+      const before = s.config.view !== 'follow' ? { viewBefore: s.config.view } : {}; // what to go back to afterwards
+      if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow', ...before }; why = `follow ${from.name} to ${to.name}`; } }
+      if (b.do === 'followTrain') { const t = trainById(String(b.id || '')); if (t?.canFollow) { patch = { follow: { train: t.id }, view: 'follow', ...before }; why = `follow ${t.headcode}`; } }
+      if (b.do === 'unfollow') { const r = store.unfollow(); return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true }); }
       if (b.do === 'place' && typeof b.name === 'string') { patch = { place: { name: b.name, lat: Number(b.lat), lon: Number(b.lon) }, ...(b.postcode ? { postcode: String(b.postcode) } : {}) }; why = `place ${b.name}`; }
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }
       if (b.do === 'mapLayer') { patch = { mapLayer: String(b.layer) }; why = 'map layer'; }
@@ -245,7 +266,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/follow') {
       const snap = await followSnapshot(s.config);
       // A steam train that has finished its run: go back to the usual views instead of sitting on an empty map.
-      if ((snap.charter || snap.live) && !snap.train) store.update({ follow: null, ...(s.config.view === 'follow' ? { view: 'auto' } : {}) }, 'steam train finished');
+      if ((snap.charter || snap.live) && !snap.train) store.unfollow('train finished', { quiet: true });
       return json(res, 200, snap);
     }
     if (p === '/api/station') { // one station's page: its departures, and any steam due past

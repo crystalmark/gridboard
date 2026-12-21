@@ -1,6 +1,6 @@
 // The display. Polls the Pi for settings every 10 s and redraws when they change; draws the grid and trains views
 // from /api/*; keeps the last good data on screen when the network drops.
-import { MAP_LAYERS, VIEWS, THEMES, resolveView, trainAt } from './shared.js';
+import { VIEW_MAY_READ, MAP_LAYERS, VIEWS, THEMES, resolveView, trainAt } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,7 +28,7 @@ async function pollConfig() {
     if (build && j.build !== build) return location.reload(); // the display's software was updated
     build = j.build;
     showAsk(j.ask);
-    if (j.version !== version) { config = j.config; customViews = j.customViews; const first = !version; version = j.version; applyConfig(); if (!first) override = null; }
+    if (j.version !== version) { config = j.config; customViews = j.customViews; const first = !version; version = j.version; applyConfig(); if (!first) { override = null; tick(); } getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}`).catch(() => {}); } // tell the display's program at once, so Claude's next look is current
   } catch { /* keep going on what we have */ }
 }
 // "Allow this computer": Claude on the owner's computer has asked to be let in over SSH. Only a tap here answers it.
@@ -86,17 +86,30 @@ function tick() {
     if (view === 'power') loadPower();
     if (view === 'grid') loadFreq();
   }
-  const f = $('frame');
-  if (!VIEWS.includes(view) && f.dataset.name !== view) { f.dataset.name = view; f.src = `custom/${view}/?theme=${config.theme}&accent=${encodeURIComponent(config.accent || css('--accent'))}&v=${version}`; }
-  if (VIEWS.includes(view) && f.dataset.name) { f.dataset.name = ''; f.removeAttribute('src'); }
+  // A custom view always goes into a frame of its own: a frame that has already shown one sandboxed view can come
+  // up blank when sent to another address, so a changed view would never be seen.
+  let f = $('frame');
+  if (!VIEWS.includes(view) && f.dataset.name !== view) { const fresh = f.cloneNode(false); fresh.dataset.name = view; fresh.src = `custom/${view}/?theme=${config.theme}&accent=${encodeURIComponent(config.accent || css('--accent'))}&v=${version}`; f.replaceWith(fresh); f = fresh; }
+  if (VIEWS.includes(view) && f.dataset.name) { const empty = f.cloneNode(false); empty.dataset.name = ''; empty.removeAttribute('src'); f.replaceWith(empty); }
   for (const b of $('tabs').children) b.setAttribute('aria-current', b.dataset.view === view);
 }
 
 // Custom views read the Pi's data through this page (see BRIDGE in server/server.js).
-const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
+// What a view reports about itself (script errors, things it could not load) goes to the display's program, where
+// Claude can read it: a view is written by someone who cannot see this screen's console.
+const viewNotes = []; let notesTimer = 0;
+function viewNote(text, loaded) {
+  if (text && viewNotes.length < 20) viewNotes.push(String(text).slice(0, 300));
+  const view = $('frame').dataset.name; if (!view) return;
+  if (loaded) fetch('api/view/note', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ view, loaded: true }) }).catch(() => {});
+  if (!notesTimer && viewNotes.length) notesTimer = setTimeout(() => { notesTimer = 0; fetch('api/view/note', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ view: $('frame').dataset.name, notes: viewNotes.splice(0) }) }).catch(() => {}); }, 800);
+}
 addEventListener('message', async (e) => {
   const m = e.data;
-  if (e.source !== $('frame').contentWindow || !m || typeof m.gridboardFetch !== 'string') return;
+  if (e.source !== $('frame').contentWindow || !m) return;
+  if (m.gridboardLoaded) return viewNote(null, true);
+  if (typeof m.gridboardNote === 'string') return viewNote(m.gridboardNote);
+  if (typeof m.gridboardFetch !== 'string') return;
   // Only the data routes, and marked as a view's request: a view must not reach what only the screen may do
   // (the Claude key, wifi, allowing a computer in).
   if (!VIEW_MAY_READ.test(m.gridboardFetch) || m.gridboardFetch.includes('..')) return e.source.postMessage({ gridboardReply: true, id: m.id, error: 'A view cannot read that.' }, '*');
@@ -558,7 +571,14 @@ function settingsSheet() {
     </div>
     <p class="dim">Claude extension</p><p id="set-claude" class="keyline">${claudeLine()}</p>
     <p class="dim">Computers allowed to log in</p><div id="set-computers" class="computers">${computersList()}</div>
-    <div id="set-restore" ${canRestore ? '' : 'hidden'}><p class="dim">Software</p><div class="sheet-actions"><button id="restore">Restore saved version</button></div></div>`, 10 * 60_000); // long enough to copy the key across
+    <p class="dim">Help</p><div class="sheet-actions"><button id="set-help">What to ask Claude</button><button id="restore" ${canRestore ? '' : 'hidden'}>Restore saved version</button></div>`, 10 * 60_000); // long enough to copy the key across
+  $('set-help').addEventListener('click', () => {
+    openSheet(`<h1>Changing this display</h1><p>Ask Claude on the Mac. This display must be switched on.</p>
+      <ul class="asks">${['Show departures from Leeds', 'Light theme in the daytime', 'Tell me when a steam train is near', 'Add a screen of power cuts near me', 'What is the display showing?', 'Undo that'].map((t) => `<li>“${t}”</li>`).join('')}</ul>
+      <p class="dim">Stuck? Off and on at the wall is safe at any time · a new screen never harms the others</p>
+      <div class="sheet-actions"><button id="help-back">Back</button></div>`, 10 * 60_000);
+    $('help-back').addEventListener('click', settingsSheet);
+  });
   $('restore').addEventListener('click', () => {
     openSheet(`<h1>Restore saved version?</h1><p>Puts the display's last saved software back and restarts it</p><p class="dim">Settings and custom views are kept · changed software is kept aside</p>
       <div class="sheet-actions"><button id="restore-yes" class="main">Restore</button><button id="restore-no">Cancel</button></div>`);
@@ -566,7 +586,7 @@ function settingsSheet() {
     $('restore-yes').addEventListener('click', async () => { try { await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'restore' }) }); } catch { /* still here */ } openSheet('<h1>Restoring…</h1><p class="dim">Back in about a minute</p>'); });
   });
   // The address and key Claude Desktop asks for. Only the display's own screen is told them.
-  getJson('api/setup').then((j) => { claudeInfo = j.claude || null; computers = j.computers || []; canRestore = !!j.canRestore; if ($('set-restore')) $('set-restore').hidden = !canRestore; const el = $('set-claude'); if (el) el.innerHTML = claudeLine(); const c = $('set-computers'); if (c) c.innerHTML = computersList(); }, () => {});
+  getJson('api/setup').then((j) => { claudeInfo = j.claude || null; computers = j.computers || []; canRestore = !!j.canRestore; if ($('restore')) $('restore').hidden = !canRestore; const el = $('set-claude'); if (el) el.innerHTML = claudeLine(); const c = $('set-computers'); if (c) c.innerHTML = computersList(); }, () => {});
 }
 let claudeInfo = null, computers = null, canRestore = false;
 const computersList = () => (!computers ? '…' : !computers.length ? 'None' : computers.map((c) => `<div><span>${esc(c.name)}</span><button data-forget="${esc(c.fingerprint)}">Remove</button></div>`).join(''));
