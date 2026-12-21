@@ -68,9 +68,15 @@ const device = {
 };
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
-const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(body)); };
+// No cross-origin header: nothing but the display's own page reads these. A custom view gets data through that page
+// (the bridge in public/app.js), which passes on only the data routes.
+const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
 const sameKey = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 const isLoopback = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+// "A finger on the display's own screen": the request comes from this machine AND from the display's own page.
+// A custom view is also shown by this machine's browser, so the address alone does not tell them apart; the browser
+// marks a request from the page itself as same-origin, and one from a sandboxed view (or any other site) as not.
+const fromScreen = (req) => isLoopback(req) && req.headers['sec-fetch-site'] === 'same-origin' && !req.headers['x-gridboard-view'];
 const readBody = (req, limit = 600_000) => new Promise((resolve, reject) => {
   let size = 0; const chunks = [];
   req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
@@ -80,7 +86,9 @@ const readBody = (req, limit = 600_000) => new Promise((resolve, reject) => {
 // header (not an attribute on the frame, so it also holds when a view is opened on its own) gives each a unique
 // origin: it can run scripts and draw, and cannot touch the display page or act as the Pi's own pages.
 // ('self' means nothing to a sandboxed page, whose origin is unique, so the Pi's own address is allowed by scheme.)
-const CUSTOM_CSP = "sandbox allow-scripts; default-src 'unsafe-inline' data: blob: http: https:";
+// A custom view runs scripts and nothing else: no forms, no pop-ups, no origin of its own. It may load pictures and
+// data over https only, so it cannot call this display (or anything else on the home network) directly.
+const CUSTOM_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; font-src data:; connect-src https:; form-action 'none'; base-uri 'none'";
 
 // A sandboxed page cannot be relied on to reach the Pi's own /api/ itself, so its fetch('/api/…') calls are passed to
 // the display page around it, which makes them and hands the answer back. Calls to anywhere else are untouched.
@@ -94,6 +102,11 @@ const access = openAccess(process.env.GRIDBOARD_AUTHORIZED_KEYS || (process.plat
   { user: os.userInfo().username, address: ownAddress() });
 // The way back (pi/restore.sh): only on a Pi that was installed with a saved copy of the program beside it.
 const canRestore = () => existsSync(`${path.resolve(ROOT)}-original`);
+
+// One bad answer from a data source must not take the display down: a crash here restarts the program, and five in a
+// row would put the saved program back over the owner's changes (pi/restore.sh). Logged, and carried on from.
+process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e?.stack || e));
+process.on('uncaughtException', (e) => console.error('uncaught exception:', e?.stack || e));
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -113,7 +126,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith('/api/wifi') || p.startsWith('/api/setup')) {
       // Setup belongs to whoever is at the screen: never to another machine on the network.
-      if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
+      if (!fromScreen(req)) return json(res, 404, { error: 'not found' });
       const demo = process.env.NODE_ENV !== 'production' && url.searchParams.has('demo');
       const post = async () => { try { return JSON.parse(await readBody(req, 2000)); } catch { return null; } };
       if (p === '/api/wifi' && req.method === 'GET') return json(res, 200, await wifiStatus({ demo, rescan: url.searchParams.has('rescan') }));
@@ -152,14 +165,14 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/steam/follow' && req.method === 'POST') {
       // A tap on a steam train (its alert, or its row in the list) on the display's own screen.
-      if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
+      if (!fromScreen(req)) return json(res, 404, { error: 'not found' });
       let b; try { b = JSON.parse(await readBody(req, 200)); } catch { b = {}; }
       const r = store.update({ follow: { charter: String(b.id || '') }, view: 'follow' }, 'follow a steam train');
       return json(res, 200, { ok: !r.error });
     }
     if (p === '/api/act' && req.method === 'POST') {
       // What a finger on the display's own screen can change: the station shown, the train followed, where steam is watched for.
-      if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
+      if (!fromScreen(req)) return json(res, 404, { error: 'not found' });
       let b; try { b = JSON.parse(await readBody(req, 400)); } catch { b = {}; }
       const st = (q) => { const f = findStation(q).station; return f && /^[A-Z]{3}$/.test(f.crs) ? { crs: f.crs, name: f.name } : null; };
       if (b.do === 'restore') { if (!canRestore()) return json(res, 200, { ok: false, message: 'No saved program here' }); writeFileSync(path.join(DATA, 'restore-request'), ''); return json(res, 200, { ok: true }); }
@@ -183,7 +196,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/follow/zoom' && req.method === 'POST') {
       // The + and − buttons on the display's own screen.
-      if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
+      if (!fromScreen(req)) return json(res, 404, { error: 'not found' });
       let b; try { b = JSON.parse(await readBody(req, 200)); } catch { b = {}; }
       const r = store.update({ followMiles: Number(b.miles) }, 'follow map zoom');
       return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true });
@@ -191,8 +204,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'read only' });
     const s = store.get();
     if (p === '/api/config') {
-      if (url.searchParams.has('seen') && isLoopback(req)) Object.assign(seen, { at: Date.now(), version: Number(url.searchParams.get('seen')), view: url.searchParams.get('view') });
-      return json(res, 200, { build: BUILD, version: s.version, config: s.config, customViews: store.listCustom(), ask: access.ask() });
+      if (url.searchParams.has('seen') && fromScreen(req)) Object.assign(seen, { at: Date.now(), version: Number(url.searchParams.get('seen')), view: url.searchParams.get('view') });
+      return json(res, 200, { build: BUILD, version: s.version, config: s.config, customViews: store.listCustom(), ask: fromScreen(req) ? access.ask() : null });
     }
     if (p === '/api/grid') return json(res, 200, await gridSnapshot(s.config));
     if (p === '/api/freq') return json(res, 200, await frequency());
@@ -207,7 +220,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/place/search') {
       // Towns and postcode districts by name, from postcodes.io (Ordnance Survey and ONS open data, no key). Only the
       // display's own screen may ask: what is typed there goes to that service and nowhere else.
-      if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
+      if (!fromScreen(req)) return json(res, 404, { error: 'not found' });
       const q = (url.searchParams.get('q') || '').trim().slice(0, 40); if (q.length < 2) return json(res, 200, { places: [] });
       const ask = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(10_000) }); return r.ok ? (await r.json()).result : null; };
       try {

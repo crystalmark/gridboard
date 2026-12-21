@@ -10,8 +10,18 @@ RUN_UID=$(id -u "$RUN_AS")
 HOME_DIR=$(getent passwd "$RUN_AS" | cut -d: -f6)
 
 apt-get update
-apt-get install -y nodejs npm grim wlr-randr curl avahi-daemon
-node -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)' || { echo "Node 18 or later is needed; this Pi OS has $(node -v)."; exit 1; }
+apt-get install -y grim wlr-randr curl avahi-daemon ca-certificates gnupg
+# Node 22 or later (package.json). Raspberry Pi OS ships an older one, so it comes from NodeSource's signed apt
+# repository, which brings npm with it. Needs the 64-bit Raspberry Pi OS.
+node_ok() { command -v node >/dev/null && node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)'; }
+if ! node_ok; then
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/nodesource.gpg
+  echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+  apt-get update
+  apt-get install -y nodejs
+fi
+node_ok || { echo "Node 22 or later is needed; this Pi has $(node -v 2>/dev/null || echo none)."; exit 1; }
+command -v npm >/dev/null || apt-get install -y npm
 
 mkdir -p /opt/gridboard /var/lib/gridboard /etc/gridboard
 tar -C "$SRC" --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -cf - . | tar -C /opt/gridboard -xf -
@@ -27,7 +37,8 @@ cp "$SRC/pi/gridboard-restore.service" "$SRC/pi/gridboard-restore.path" /etc/sys
 
 if [ ! -f /etc/gridboard/env ]; then
   # The key Claude needs: three short words' worth of letters, easy to read off a card and type.
-  KEY=$(tr -dc 'a-hjkmnp-z2-9' </dev/urandom | head -c 16 | sed 's/..../&-/g; s/-$//')
+  # (Made by node: a pipe from /dev/urandom through head ends in a broken pipe, which stops this script.)
+  KEY=$(node -e 'const c = require("crypto"), a = "abcdefghjkmnpqrstuvwxyz23456789"; console.log(Array.from({ length: 16 }, (_, i) => (i && i % 4 === 0 ? "-" : "") + a[c.randomInt(a.length)]).join(""))')
   printf 'GRIDBOARD_KEY=%s\n# Free key from raildata.org.uk (Live Departure Board). Without it the trains are samples.\n#RAIL_API_KEY=\n# Free Network Rail open-data account (Train Movements). Without it the train map is a sample.\n#NR_FEED_USER=\n#NR_FEED_PASS=\n' "$KEY" > /etc/gridboard/env
 fi
 chown root:"$RUN_AS" /etc/gridboard/env; chmod 640 /etc/gridboard/env

@@ -338,3 +338,15 @@ test("a display's home: its own station and place replace the defaults, and a ba
     assert.equal(s.get().config.theme, before.theme, 'only the place is taken from the file');
   } finally { Object.assign(DEFAULT_CONFIG, before); }
 });
+
+import * as schedX from '../server/schedule.js';
+import * as streamX from 'node:stream';
+import * as zlibX from 'node:zlib';
+test('timetable download that breaks off: an error, not a crash; a damaged file too', async () => {
+  const whole = zlibX.gzipSync(Buffer.from('{"JsonTimetableV1":{}}\n'.repeat(5000)));
+  const cut = new streamX.Readable({ read() {} });
+  cut.push(whole.subarray(0, 200)); setTimeout(() => cut.destroy(new Error('terminated')), 20);
+  await assert.rejects(schedX.readSchedules(cut, ['2026-12-21']), /broke off/);
+  await assert.rejects(schedX.readSchedules(streamX.Readable.from([Buffer.from('this is not a gzip file at all')]), ['2026-12-21']), /header|broke off/);
+  const ok = await schedX.readSchedules(streamX.Readable.from([whole]), ['2026-12-21']); assert.equal(ok.lines, 5000);
+});

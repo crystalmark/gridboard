@@ -75,7 +75,13 @@ export async function readSchedules(gzStream, dates) {
   const keep = new Map(), cancels = []; let lines = 0;
   const first = dates.reduce((a, b) => (a < b ? a : b)), last = dates.reduce((a, b) => (a > b ? a : b));
   const field = (text, name) => { const i = text.lastIndexOf(`"${name}":"`); return i < 0 ? '' : text.substr(i + name.length + 4, 10); };
-  for await (const text of createInterface({ input: gzStream.pipe(createGunzip()), crlfDelay: Infinity })) {
+  // A download that breaks off (wifi drop, time-out) must end this read with an error, not crash the display:
+  // pipe() alone does not pass the source's error on.
+  const gz = createGunzip(), rl = createInterface({ input: gz, crlfDelay: Infinity });
+  let broke = null; const stop = (e) => { broke ||= e; gz.destroy(); rl.close(); };
+  gzStream.on('error', stop); gz.on('error', stop);
+  gzStream.pipe(gz);
+  for await (const text of rl) {
     lines++;
     if (!text.includes('JsonScheduleV1')) continue;
     // Most of the file is trains for other weeks: those are passed over without being taken apart.
@@ -90,6 +96,7 @@ export async function readSchedules(gzStream, dates) {
   }
   for (const k of cancels) keep.delete(k);
   const all = [...keep.values()];
+  if (broke) throw new Error(`The schedule download broke off: ${broke.message || broke}`);
   return { lines, list: all.filter((r) => r.route).map(({ uid, headcode, atoc, route, date }) => ({ uid, headcode, atoc, route, date })), all: all.map(({ uid, headcode, atoc, date, pts }) => ({ uid, headcode, atoc, date, pts })) };
 }
 // Every train is looked up by its schedule number (when the live feed has said which) or by its headcode.

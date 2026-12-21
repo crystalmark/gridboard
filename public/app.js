@@ -92,10 +92,14 @@ function tick() {
 }
 
 // Custom views read the Pi's data through this page (see BRIDGE in server/server.js).
+const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
 addEventListener('message', async (e) => {
   const m = e.data;
-  if (e.source !== $('frame').contentWindow || !m || typeof m.gridboardFetch !== 'string' || !m.gridboardFetch.startsWith('/api/')) return;
-  try { const r = await fetch(m.gridboardFetch.slice(1), { cache: 'no-store' }); e.source.postMessage({ gridboardReply: true, id: m.id, status: r.status, body: await r.text() }, '*'); }
+  if (e.source !== $('frame').contentWindow || !m || typeof m.gridboardFetch !== 'string') return;
+  // Only the data routes, and marked as a view's request: a view must not reach what only the screen may do
+  // (the Claude key, wifi, allowing a computer in).
+  if (!VIEW_MAY_READ.test(m.gridboardFetch) || m.gridboardFetch.includes('..')) return e.source.postMessage({ gridboardReply: true, id: m.id, error: 'A view cannot read that.' }, '*');
+  try { const r = await fetch(m.gridboardFetch.slice(1), { cache: 'no-store', headers: { 'x-gridboard-view': '1' } }); e.source.postMessage({ gridboardReply: true, id: m.id, status: r.status, body: await r.text() }, '*'); }
   catch (err) { e.source.postMessage({ gridboardReply: true, id: m.id, error: String(err.message || err) }, '*'); }
 });
 
