@@ -40,7 +40,7 @@ b { font-variant-numeric:tabular-nums; }
 .g-big b { font-size:5.4rem; line-height:.95; font-weight:780; letter-spacing:-.02em; }
 .g-big span { font-size:1.5rem; color:var(--dim); font-weight:650; }
 .g-stat small { font-size:1.1rem; color:var(--dim); margin-top:.35rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.g-stat small b { color:var(--text); } .g-stat small .chip { display:inline-block; margin:0 0 0 .3rem; }
+.g-stat small b { color:var(--text); } .g-stat small .chip { display:inline-block; margin:0 0 0 .3rem; } .g-stat .chip:empty { display:none; }
 .g-src h2 { font-size:1.1rem; } .g-src h2 span { font-weight:400; font-size:.9rem; margin-left:.6rem; }
 .g-bar { display:flex; gap:.2rem; }
 .seg { min-width:0; display:flex; flex-direction:column; align-items:center; cursor:pointer; transition:flex-grow 1s; }
