@@ -253,6 +253,8 @@ async function loadTrains() {
   $('stn-sub').textContent = (config.destination ? `Trains to ${config.destination.name}` : 'Departures') + (b.source === 'timetable' ? (b.liveDelays ? ' · timetable + live delays' : ' · timetable only') : '');
   boardSample = !!b.sample; sampleNote();
   const rows = $('rows');
+  const many = b.services.length > 6, tv = $('view-trains');
+  if (tv.classList.contains('many') !== many) { tv.classList.toggle('many', many); drawMap(); } // the map may have changed height
   rows.style.setProperty('--flap', `${Math.min(1.36, 8.2 / b.services.length).toFixed(2)}rem`); // more rows, smaller tiles
   rows.innerHTML = b.services.length
     ? b.services.map((s, i) => `<div class="flap" data-row="${i}">${flap(`t${i}`, s.due, 5)}${flap(`d${i}`, s.destination, 17)}${flap(`p${i}`, s.platform || '', 3)}${flap(`e${i}`, s.status === 'ontime' ? ' ON TIME' : s.status === 'cancelled' ? 'CANCELLED' : s.expected.padStart(9), 9, s.status)}</div>`).join('')
@@ -364,7 +366,7 @@ $('t-in').addEventListener('click', () => zoomTrains(2)); $('t-out').addEventLis
 function drawMap() {
   const cv = $('map'); if (!rail || !backdrop || shown !== 'trains') return;
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const u = w / 432; // one unit is one pixel on the Pi's screen
   const britain = config.mapArea === 'britain';
@@ -527,7 +529,7 @@ function drawFollow() {
   $('f-after').textContent = follow.after.length ? `Then: ${follow.after.map((a) => a.title).join(', then ')}` : '';
 
   const cv = $('fmap'), w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const miles = milesNow(), u = h / 630, halfKm = (miles * 1.609) / 2, k = h / 2 / halfKm, kx = 111 * Math.cos((p.lat * Math.PI) / 180) * k, ky = 111 * k;
   const cen = shifted('fmap', p), X = (lon) => w / 2 + (lon - cen.lon) * kx, Y = (lat) => h / 2 - (lat - cen.lat) * ky, tx = X(p.lon), ty = Y(p.lat); // tx, ty: where the train is drawn
@@ -840,7 +842,7 @@ async function loadSteam() {
 function drawSteam() {
   const cv = $('smap'); if (!steam || shown !== 'steam') return;
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const u = Math.min(w, h) / 600, mid = shifted('smap', { lat: 54.4, lon: -3.0 }), k = Math.min(h / 1040, w / 700), kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k; // all of Britain
   const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
@@ -927,7 +929,7 @@ function drawPowerSide() {
 function drawPower() {
   const cv = $('pmap'); if (!power || !outlines || shown !== 'power') return;
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const u = Math.min(w, h) / 600, pzoom = pcam.z, mid = shifted('pmap', pcam), k = Math.min(h / 1210, w / 900) * pzoom, kx = 111 * Math.cos((mid.lat * Math.PI) / 180) * k, ky = 111 * k;
   const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
@@ -998,7 +1000,7 @@ const streaks = [];
 setInterval(() => {
   const cv = $('psky'), m = where.pmap; if (shown !== 'power' || !power?.skies.length || !m || document.hidden) return;
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   while (streaks.length < 110) streaks.push({ x: Math.random() * w, y: Math.random() * h, age: Math.random() * 40 });
   c.strokeStyle = css('--text'); c.lineCap = 'round'; c.lineWidth = 1.1;

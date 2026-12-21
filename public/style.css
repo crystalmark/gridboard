@@ -204,6 +204,7 @@ b { font-variant-numeric:tabular-nums; }
   #weather { display:none; } #clock { margin-left:auto; }
   footer { height:auto; flex-direction:column; align-items:flex-start; gap:.1rem; } #credit { white-space:normal; font-size:.62rem; }
   #view-trains { grid-template-columns:1fr; grid-template-rows:27rem 1fr auto; }
+  html[data-size=large] #view-trains.many { grid-template-rows:24.5rem 1fr auto; } /* seven rows or more: the board takes a little from the map */
   #ticker { grid-column:1; }
   .board-head span { font-size:1.5rem; white-space:nowrap; } .board-head small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   .flap { font-size:min(var(--flap, 1.2rem), 1.2rem, 2.58vw); gap:.7em; } /* the vw keeps a whole row on the screen at Large */
