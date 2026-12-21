@@ -24,6 +24,9 @@ Owner's computer ── Claude Desktop ── extension/ (a few lines) ── ht
   worked out from the timetable and reported delay, so the screen says "about".
   "Zoom out to 20 miles" (or the + and − buttons on the screen) changes how much of the country the map shows;
   every station in view is named.
+- **Europe**: "show Europe" puts up a map of who is exporting and importing electricity, with an arrow over every
+  border. Tap a country for its demand, mix and borders. "Which country is exporting the most?" is answered from the
+  same data.
 - **Power map**: "show the power map" puts up a map of every large power station and wind farm sized by its output,
   the cables abroad, each region shaded by carbon intensity, and wind and cloud. Tap a station, cable or region for
   detail; drag, or use + and − to zoom. "What are the biggest power stations running?" is answered from the same data.
@@ -127,6 +130,8 @@ Every screen answers a tap with a sheet of detail in the same style (it closes a
   panel that takes turns between the last 24 hours, the largest generators and the interconnectors. A tap on that
   panel's heading moves it on; a tap on a block of the bar, the dial, the carbon figure, a generator, a cable or a
   moment in the chart opens its detail.
+- Menu: **Power** (Britain or Europe; for Britain, Grid or Generators) and **Trains** (Departures, Steam, and Following
+  while a train is being followed), then any views Claude has added. Each opens at the screen last used in it.
 - Power map: the fuel buttons along the top filter the map (tap again to clear); a tap on a station or wind farm
   zooms to it and shows its detail beside the map.
 - Maps: drag any map to look around. A "Back to the train" / "Re-centre" button appears, and the map eases back by
@@ -139,7 +144,7 @@ Station codes for all of Britain come from github.com/davwheat/uk-railway-statio
 
 ## Steam finder
 
-The Steam tab maps every charter train with its route, lists them with when each passes the chosen place (the
+The Steam screen (under Trains) maps every charter train with its route, lists them with when each passes the chosen place (the
 display's home, 10 miles, to start with), and a gold banner appears on every view when one is near or due within the
 hour. Tapping the banner follows that train with its whole route in gold; a row or a train on the map opens its
 details, with a Follow button. Through Claude: "any steam trains today?",
@@ -168,6 +173,27 @@ market (most solar, small wind) are not on the map. A ringed wind farm has been 
 
 `server/data/plants.json` and `server/data/regions.json` are built by `node scripts/build-power.mjs`. About a sixth of
 output comes from units the station list does not place; newer large sites are added by hand in that script.
+
+## Europe screen
+
+`server/europe.js`; no key is needed for any of it.
+
+| Source | Covers | How old |
+|---|---|---|
+| Elexon | Britain: demand, mix, every interconnector | Minutes |
+| RTE (éCO2mix) | France: demand, mix, net exchange | About 15 minutes |
+| Energinet | Denmark's borders | 1–2 minutes |
+| Statnett | Nordics and Baltics: demand, generation, net exchange | 45–75 minutes when checked |
+| Energy-Charts (Fraunhofer ISE) | Every other country and border, and the mix for the Nordics and Baltics | 2–6 hours |
+
+- Energy-Charts allows two requests a minute of each kind, so after a restart it takes about a quarter of an hour to
+  hear of every country; the screen shows how far it has got. After that each is asked again hourly, or every two and
+  a half hours while nobody has the screen up. Nothing is written to the card.
+- Live means under 45 minutes old. Solid arrows are live, dashed ones older, and figures over nine hours old are dropped. Live and older figures
+  sit side by side, so a country's borders need not add up exactly to its net figure.
+- Outlines: `server/data/europe.json`, built once by `scripts/build-europe.mjs` from Natural Earth (public domain).
+- Not included: power station and transmission outages. ENTSO-E publishes them, with a free token.
+- Statnett's and Energinet's reuse terms have not been confirmed.
 
 ## Claude Desktop on the owner's computer
 
@@ -292,10 +318,12 @@ The program is under the MIT licence (`LICENSE`). The data it ships with and the
 | `server/data/tracks.json` | OpenStreetMap, via Overpass | © OpenStreetMap contributors, ODbL: credit them, and share changes to the data alike |
 | `server/data/plants.json` | Power Station Dictionary (OSUKED), Elexon BMRS | MIT; Elexon's BMRS licence |
 | `server/data/regions.json` | NESO licence-area outlines | NESO Open Data Licence |
+| `server/data/europe.json` | Natural Earth 1:50m countries | Public domain |
 
 The display credits these on screen; a copy must keep the credits. Nothing in this repository is a key or an account.
 To run a copy you need your own free accounts (Network Rail open data, Rail Data Marketplace) and must meet each
-service's terms yourself, including Elexon, NESO, Sheffield Solar, Open-Meteo (non-commercial use only without a
+service's terms yourself, including Elexon, NESO, Sheffield Solar, Energy-Charts (CC BY 4.0), RTE
+(Licence Ouverte), Energinet, Statnett, Open-Meteo (non-commercial use only without a
 paid plan), postcodes.io, Wikipedia, and whichever map tiles you switch on (OpenStreetMap's and Esri's tile servers
 allow light personal use, not a public site).
 

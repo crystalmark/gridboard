@@ -46,6 +46,7 @@ Aged 80, not a programmer, and looking at the display from a metre away. So:
 | `server/mcp.js` | The tools Claude sees, their wording, and `VIEW_GUIDE` |
 | `server/sources.js` | Grid data (Elexon, NESO, Sheffield Solar, Open-Meteo), cached |
 | `server/power.js` | The power station map's data |
+| `server/europe.js` | The Europe screen: each country's demand, mix and border flows. Its main source allows two requests a minute, so it asks for countries in turn all day; do not speed it up |
 | `server/trains.js`, `board.js`, `national.js`, `schedule.js`, `charters.js`, `follow.js` | Departures (National Rail's, or made from the timetable), live train positions, timetables, steam specials, following one train |
 | `server/store.js` | Settings with undo, and custom views with their earlier versions |
 | `server/access.js`, `wifi.js`, `secrets.js` | Allowing a computer in, wifi, the rail logins |

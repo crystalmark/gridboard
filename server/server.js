@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore, useHome } from './store.js';
 import { gridSnapshot, frequency } from './sources.js';
 import { powerSnapshot, plantDetail, REGIONS } from './power.js';
+import { europeSnapshot, startEurope } from './europe.js';
 import { departures } from './trains.js';
 import { findStation } from './stations.js';
 import { handleMcp } from './mcp.js';
@@ -45,6 +46,8 @@ onVstp((m) => { if (!vstpKept) { vstpKept = true; try { writeFileSync(path.join(
 startNational(DATA);
 startSchedule(DATA);
 useSchedules(findSchedule);
+startEurope();
+const EUROPE_LAND = readFileSync(path.join(ROOT, 'server', 'data', 'europe.json'));
 keepScreenTurned(() => store.get().config.orientation);
 // Night dimming: a touch on the dimmed screen brings it up to full for two minutes.
 let awakeUntil = 0;
@@ -241,6 +244,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/freq') return json(res, 200, await frequency());
     if (p === '/api/power') return json(res, 200, await powerSnapshot());
     if (p === '/api/power/regions') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=86400' }); return res.end(JSON.stringify(REGIONS.map((r) => ({ id: r.id, rings: r.rings })))); }
+    if (p === '/api/europe') return json(res, 200, await europeSnapshot(s.config));
+    if (p === '/api/europe/outlines') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=86400' }); return res.end(EUROPE_LAND); }
     if (p === '/api/power/plant') { const d = await plantDetail(Number(url.searchParams.get('i'))); return d ? json(res, 200, d) : json(res, 404, { error: 'No such station.' }); }
     if (p === '/api/trains') {
       const pick = (q, fallback) => (q ? findStation(q).station || fallback : fallback);

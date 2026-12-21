@@ -470,3 +470,39 @@ test('departure board from the timetable: advertised times, booked platforms, li
   assert.equal(timetableBoard({ station, destination: { crs: 'YRK', name: 'York' }, rows: 6 }, ten, planned, live).services.length, 0);
   assert.equal(departuresFrom('ZZZ', ten, ten + 1), null);
 });
+test('Europe: each source read, one figure per border, live over old, arrows the way power goes', async () => {
+  const { parsePower, parseFlows, parseNordic, parseFrance, parseDanish, britain, combine } = await import('../server/europe.js');
+  const now = Date.UTC(2026, 11, 21, 21, 0), ago = (h) => new Date(now - h * 3600e3).toISOString();
+  const series = ['Nuclear', 'Fossil brown coal / lignite', 'Fossil hard coal', 'Hydro pumped storage', 'Hydro pumped storage consumption', 'Load', 'Cross border electricity trading'].map((name, i) => ({ id: 's' + i, name }));
+  const row = (h, v) => ({ timestamp: ago(h), values: Object.fromEntries(v.map((x, i) => ['s' + i, x])) });
+  const de = parsePower({ series, data: [row(4, [1, 1, 1, 1, 1, 1, 1]), row(3, [0, 9000, 6000, 300, -140, 60000, 7000]), row(2, [null, null, null, null, null, 61000, null])] });
+  assert.equal(de.at, now - 3 * 3600e3, 'a row only part filled in is not used');
+  assert.deepEqual([de.demandMw, de.genMw, de.mix.map((m) => m.key)], [60000, 15300, ['coal', 'storage']]);
+  assert.equal(parsePower({ series, data: [] }), null);
+  const flows = parseFlows('de', { unit: 'GW', series: [{ id: 'a', name: 'Denmark' }, { id: 'b', name: 'Czech Republic' }, { id: 'sum', name: 'sum' }], data: [{ timestamp: ago(3), values: { a: 0.58, b: -2, sum: -1.4 } }, { timestamp: ago(2), values: { a: null, b: null, sum: null } }] });
+  assert.deepEqual(flows.map((f) => [f.from, f.to, f.mw]), [['dk', 'de', 580], ['cz', 'de', -2000]]);
+  const nordic = parseNordic({ MeasuredAt: now, ProductionData: [{ countryCode: null }, { countryCode: 'DK', value: '2 397' }], ConsumptionData: [{ countryCode: 'DK', value: '4 969' }], NetExchangeData: [{ countryCode: 'DK', value: '2 571' }] });
+  assert.deepEqual(nordic.get('dk'), { at: now, genMw: 2397, demandMw: 4969, netMw: 2571 });
+  const danish = parseDanish({ Minutes1UTC: '2026-12-21T20:59:00', Exchange_Sum: 1, Exchange_DK1_DK2: 5, Exchange_DK1_DE: -700, Exchange_DK2_DE: -159, Exchange_Bornholm_SE: 15 });
+  assert.deepEqual(danish.map((f) => [f.from, f.mw]), [['de', -859], ['se', 15]]);
+  const gb = britain({ totalMw: 40000, exportsMw: 0, dataAt: ago(0), mix: [{ key: 'gas', mw: 37000 }, { key: 'imports', mw: 3000 }], interconnectors: [{ country: 'France', mw: 3000 }] });
+  assert.deepEqual([gb.country.genMw, gb.country.demandMw, gb.country.netMw], [37000, 40000, 3000]);
+  const fr = parseFrance({ date_heure: ago(0), consommation: 59206, ech_physiques: -12444, nucleaire: 49244 });
+  const e = combine({ power: new Map([['de', de], ['pl', { ...de, at: now - 20 * 3600e3 }]]), flows, nordic, france: fr, danish, gb }, now);
+  const f = e.flows.find((x) => x.from === 'dk' && x.to === 'de'); assert.deepEqual([f.mw, f.live], [859, true], 'the live figure replaces the old one');
+  assert.equal(e.flows.filter((x) => [x.from, x.to].sort().join() === 'de,dk').length, 1);
+  assert.ok(e.flows.every((x) => x.mw >= 0));
+  const later = combine({ power: new Map(), flows: [], nordic }, now + 73 * 60e3).countries.find((c) => c.code === 'dk');
+  assert.deepEqual([later.live, later.demandMw], [false, 4969], 'an hour old is shown, but not called live');
+  const at = (code) => e.countries.find((c) => c.code === code);
+  assert.deepEqual([at('de').live, at('de').netMw], [false, -1141]); assert.equal(at('fr').netMw, -12444); assert.equal(at('dk').live, true);
+  assert.equal(at('pl'), undefined, 'figures from yesterday are not shown');
+  assert.ok(mergeConfig(DEFAULT_CONFIG, { rotateViews: ['grid', 'europe'] }).config);
+});
+
+test('every built-in view is in the menu once, with a name', async () => {
+  const { MENU, VIEWS, VIEW_NAMES, menuPlace } = await import('../public/shared.js');
+  assert.deepEqual(MENU.flatMap((g) => g.regions.flatMap((r) => r.views)).sort(), [...VIEWS].sort());
+  for (const v of VIEWS) assert.ok(VIEW_NAMES[v] && menuPlace(v));
+  assert.equal(menuPlace('tides'), null);
+});

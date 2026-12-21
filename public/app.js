@@ -1,6 +1,6 @@
 // The display. Polls the Pi for settings every 10 s and redraws when they change; draws the grid and trains views
 // from /api/*; keeps the last good data on screen when the network drops.
-import { brightnessAt, VIEW_MAY_READ, MAP_LAYERS, VIEWS, THEMES, resolveView, trainAt } from './shared.js';
+import { brightnessAt, VIEW_MAY_READ, MAP_LAYERS, VIEWS, MENU, VIEW_NAMES, menuPlace, THEMES, resolveView, trainAt } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,13 +54,26 @@ function applyConfig() {
   for (const el of document.querySelectorAll('[data-panel]')) el.hidden = config.panels[el.dataset.panel] === false;
   document.querySelector('.g-top').hidden = config.panels.mix === false && config.panels.carbon === false;
   showPage();
-  const names = [...VIEWS.filter((v) => v !== 'follow' || config.follow), ...customViews];
-  $('tabs').innerHTML = names.map((v) => `<button data-view="${esc(v)}">${esc(v.replace(/-/g, ' '))}</button>`).join('');
   $('frame').dataset.name = ''; // a saved view may have changed: load it afresh
   zoomMiles = null;
   tick(); refreshAll();
 }
-$('tabs').addEventListener('click', (e) => {
+// The menu: Power, Trains and any views Claude has added; then, for the group that is up, its region and its screens.
+// A group or region opens at the screen last used in it.
+const lastIn = new Map();
+function drawMenu(view) {
+  const place = menuPlace(view), there = (v) => v !== 'follow' || config.follow;
+  if (place) { lastIn.set(place.group, view); lastIn.set(place.region, view); }
+  const open = (x, views) => (there(lastIn.get(x)) && lastIn.get(x)) || views[0];
+  const btn = (label, v, on) => `<button data-view="${esc(v)}" aria-current="${!!on}">${esc(label)}</button>`;
+  const put = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
+  put($('tabs'), MENU.map((g) => btn(g.label, open(g, g.regions[0].views), g === place?.group)).join('') + customViews.map((v) => btn(v.replace(/-/g, ' '), v, v === view)).join(''));
+  const regions = place?.group.regions || [], views = (place?.region.views || []).filter(there);
+  put($('subtabs'), (regions.length > 1 ? `<div role="group" aria-label="Region">${regions.map((r) => btn(r.label, open(r, r.views), r === place.region)).join('')}</div>` : '')
+    + (views.length > 1 ? `<div role="group" aria-label="Screen">${views.map((v) => btn(VIEW_NAMES[v], v, v === view)).join('')}</div>` : ''));
+  $('subtabs').hidden = !place;
+}
+for (const id of ['tabs', 'subtabs']) $(id).addEventListener('click', (e) => {
   const v = e.target.closest('button')?.dataset.view; if (!v) return;
   override = { view: v, until: Date.now() + 10 * 60e3 }; tick();
 });
@@ -95,12 +108,13 @@ function tick() {
   if (view !== shown) {
     shown = view; if (!$('sheet').hidden) closeSheet();
     const custom = !VIEWS.includes(view);
-    $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-power').hidden = view !== 'power'; $('view-custom').hidden = !custom;
+    $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-power').hidden = view !== 'power'; $('view-europe').hidden = view !== 'europe'; $('view-custom').hidden = !custom;
     credit();
     if (view === 'trains') { loadTrains(); loadRail(); }
     if (view === 'follow') loadFollow();
     if (view === 'steam') loadSteam();
     if (view === 'power') loadPower();
+    if (view === 'europe') loadEurope();
     if (view === 'grid') loadFreq();
   }
   // A custom view always goes into a frame of its own: a frame that has already shown one sandboxed view can come
@@ -108,7 +122,7 @@ function tick() {
   let f = $('frame');
   if (!VIEWS.includes(view) && f.dataset.name !== view) { const fresh = f.cloneNode(false); fresh.dataset.name = view; fresh.src = `custom/${view}/?theme=${config.theme}&accent=${encodeURIComponent(config.accent || css('--accent'))}&v=${version}`; f.replaceWith(fresh); f = fresh; }
   if (VIEWS.includes(view) && f.dataset.name) { const empty = f.cloneNode(false); empty.dataset.name = ''; empty.removeAttribute('src'); f.replaceWith(empty); }
-  for (const b of $('tabs').children) b.setAttribute('aria-current', b.dataset.view === view);
+  drawMenu(view);
 }
 
 // Custom views read the Pi's data through this page (see BRIDGE in server/server.js).
@@ -241,6 +255,7 @@ function credit() {
   const national = v === 'trains' ? darwin(boardData) : v === 'follow' ? !!follow?.from && darwin(follow) : false;
   $('credit').textContent = v === 'grid' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO Carbon Intensity (CC BY 4.0) and embedded wind · Sheffield Solar PV_Live · Open-Meteo'
     : v === 'power' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO (Open Data Licence, CC BY 4.0) · Power Station Dictionary (MIT) · Open-Meteo'
+    : v === 'europe' ? 'Energy-Charts.info, Fraunhofer ISE (CC BY 4.0) · Elexon BMRS · RTE (Licence Ouverte) · Energinet · Statnett · Natural Earth'
     : v === 'trains' || v === 'follow' || v === 'steam' ? (national ? 'Powered by National Rail Enquiries · ' : '') + 'Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
 }
 async function loadTrains() {
@@ -255,7 +270,7 @@ async function loadTrains() {
   const rows = $('rows');
   const many = b.services.length > 6, tv = $('view-trains');
   if (tv.classList.contains('many') !== many) { tv.classList.toggle('many', many); drawMap(); } // the map may have changed height
-  rows.style.setProperty('--flap', `${Math.min(1.36, 8.2 / b.services.length).toFixed(2)}rem`); // more rows, smaller tiles
+  rows.style.setProperty('--n', Math.max(1, b.services.length)); rows.style.setProperty('--flap', `${Math.min(1.36, 8.2 / b.services.length).toFixed(2)}rem`); // more rows, smaller tiles
   rows.innerHTML = b.services.length
     ? b.services.map((s, i) => `<div class="flap" data-row="${i}">${flap(`t${i}`, s.due, 5)}${flap(`d${i}`, s.destination, 17)}${flap(`p${i}`, s.platform || '', 3)}${flap(`e${i}`, s.status === 'ontime' ? ' ON TIME' : s.status === 'cancelled' ? 'CANCELLED' : s.expected.padStart(9), 9, s.status)}</div>`).join('')
     : `<div class="empty">${b.error ? 'Train times are not available at the moment' : 'No trains are due in the next two hours'}</div>`;
@@ -270,7 +285,7 @@ let backdrop = null, rail = null, picked = null;
 // Dragging a map: how far each has been pulled from where it would sit, in degrees. It eases back after a pause.
 const pan = {}, panBack = {};
 const shifted = (id, mid) => (pan[id] ? { lat: mid.lat + pan[id].dlat, lon: mid.lon + pan[id].dlon } : mid);
-const redraw = { map: () => drawMap(), fmap: () => drawFollow(), smap: () => drawSteam(), pmap: () => drawPower() };
+const redraw = { map: () => drawMap(), fmap: () => drawFollow(), smap: () => drawSteam(), pmap: () => drawPower(), emap: () => drawEurope() };
 let redrawDue = null, lastDrag = 0;
 const redrawSoon = (id) => { (redrawDue ||= new Set()).add(id); requestAnimationFrame(() => { const ids = redrawDue; redrawDue = null; ids?.forEach((i) => redraw[i]()); }); };
 function recentre(id) {
@@ -289,7 +304,7 @@ function mapTools(id) {
   const back = el.querySelector('.back'); back.hidden = !pan[id]; back.textContent = id === 'fmap' ? 'Back to the train' : 'Re-centre';
   el.querySelector('.map-credit').textContent = TILES[config.mapLayer]?.credit || '';
 }
-for (const id of ['map', 'fmap', 'smap', 'pmap']) {
+for (const id of ['map', 'fmap', 'smap', 'pmap', 'emap']) {
   const cv = $(id); let start = null; cv.style.touchAction = 'none';
   cv.addEventListener('pointerdown', (e) => { if (where[id]) { start = { x: e.clientX, y: e.clientY, from: pan[id] || { dlat: 0, dlon: 0 }, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch { /* fine without */ } } });
   cv.addEventListener('pointermove', (e) => {
@@ -617,7 +632,7 @@ function settingsSheet() {
   const pick = (label, what, on) => actBtn(label, what, on ? 'main' : '');
   const cap = (v) => v.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
   openSheet(`<h1>Settings</h1>
-    <p class="dim">Show</p><div class="sheet-actions">${pick('Take turns', { do: 'view', view: 'auto' }, config.view === 'auto')}${[...VIEWS.filter((v) => v !== 'follow'), ...customViews].map((v) => pick(cap(v), { do: 'view', view: v }, config.view === v)).join('')}</div>
+    <p class="dim">Show</p><div class="sheet-actions set-show">${pick('Take turns', { do: 'view', view: 'auto' }, config.view === 'auto')}${[...VIEWS.filter((v) => v !== 'follow'), ...customViews].map((v) => pick(VIEW_NAMES[v] || cap(v), { do: 'view', view: v }, config.view === v)).join('')}</div>
     <div class="set-grid">
       <div><p class="dim">Theme</p><div class="sheet-actions">${THEMES.map((t) => pick(cap(t), { do: 'theme', theme: t }, config.theme === t)).join('')}</div></div>
       <div><p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div></div>
@@ -1069,8 +1084,110 @@ function zoomPower(by) {
 }
 $('p-in').addEventListener('click', () => zoomPower(2)); $('p-out').addEventListener('click', () => zoomPower(0.5));
 
-function refreshAll() { loadGrid(); loadFreq(); loadTrains(); loadRail(); loadFollow(); loadSteam(); loadPower(); }
+// Europe -------------------------------------------------------------------------------------------------------------
+// Each country coloured by whether it is sending electricity abroad or bringing it in, and an arrow over every border.
+let europe = null, euLand = null, euPick = null, euBack = null, euZoom = 1;
+const E_HOME = { lat: 51.6, lon: 11.5 };
+const euName = (code) => europe.countries.find((c) => c.code === code)?.name || code.toUpperCase();
+const ukTime = (t) => clockFmt.format(t);
+const inOut = (mw) => (mw == null ? '–' : Math.abs(mw) < 10 ? 'balanced' : `${pw(Math.abs(mw))} ${mw > 0 ? 'in' : 'out'}`);
+const euCss = (name) => getComputedStyle($('view-europe')).getPropertyValue(name).trim(); // a little darker than elsewhere on the light theme, as it colours words here
+const inOutColour = (mw) => (mw >= 10 ? euCss('--wind') : mw <= -10 ? euCss('--export') : css('--dim'));
+async function loadEurope() {
+  if (shown !== 'europe') return;
+  try { euLand ||= await getJson('api/europe/outlines'); europe = await track('europe', getJson('api/europe')); } catch { return; }
+  drawEuropeSide(); drawEurope();
+}
+function drawEuropeSide() {
+  if (!europe) return;
+  const known = europe.countries.filter((c) => c.demandMw != null), live = europe.countries.filter((c) => c.live).map((c) => c.name), old = europe.countries.filter((c) => !c.live && c.at).map((c) => c.at);
+  $('e-summary').innerHTML = `Demand <b>${pw(known.reduce((s, c) => s + c.demandMw, 0))}</b> · ${known.length} countries<br>Live: ${live.length > 4 ? `${live.length} countries` : live.map(esc).join(', ') || 'none'}<br>${old.length ? `Others: as at ${[...new Set([ukTime(Math.min(...old)), ukTime(Math.max(...old))])].join('–')}` : 'Others: loading'}${europe.loading ? `<br><em>Loading ${Math.round((europe.loading.done / europe.loading.of) * 100)}%</em>` : ''}`;
+  const c = euPick && europe.countries.find((x) => x.code === euPick);
+  $('e-detail').hidden = !c; $('e-listcard').hidden = $('e-about').hidden = !!c;
+  if (!c) {
+    const net = europe.countries.filter((x) => x.netMw != null), row = (x) => `<button class="p-row" data-c="${x.code}"><i class="sh-${x.netMw > 0 ? 'down' : 'triangle'}" style="background:${inOutColour(x.netMw)}"></i><span>${esc(x.name)}</span><b>${pw(Math.abs(x.netMw))}</b></button>`;
+    const list = (title, l) => `<h2>${title}</h2>${l.slice(0, 4).map(row).join('') || '<p class="dim">Loading</p>'}`;
+    $('e-list').innerHTML = `<div>${list('Largest exporters', net.filter((x) => x.netMw <= -10).sort((a, b) => a.netMw - b.netMw))}</div><div>${list('Largest importers', net.filter((x) => x.netMw >= 10).sort((a, b) => b.netMw - a.netMw))}</div>`;
+    return;
+  }
+  const flows = europe.flows.filter((f) => f.from === c.code || f.to === c.code).map((f) => ({ ...f, other: f.from === c.code ? f.to : f.from, net: f.to === c.code ? f.mw : -f.mw }));
+  const figure = (label, v) => (v == null ? '' : `<div><span>${label}</span><b>${v}</b></div>`);
+  $('e-detail').innerHTML = `<button id="e-back" aria-label="Back to the list">✕</button><h1>${esc(c.name)}<small>${c.at ? `${c.live ? 'Live' : 'As at'} ${ukTime(c.at)}` : 'No figures of its own'}</small></h1>
+    <div class="e-cols"><div><div class="e-rows">${figure('Demand', c.demandMw == null ? null : pw(c.demandMw))}${figure('Generation', c.genMw == null ? null : pw(c.genMw))}${figure('Net', c.netMw == null ? null : `<em style="color:${inOutColour(c.netMw)}">${inOut(c.netMw)}</em>`)}</div>
+    ${c.mix.length ? `<h2>Mix${c.mixAt !== c.at ? ` at ${ukTime(c.mixAt)}` : ''}</h2><div class="e-mix">${c.mix.map((m) => `<i style="flex:${m.pct};background:var(--${m.key})"></i>`).join('')}</div><p class="dim">${c.mix.filter((m) => m.pct >= 1).slice(0, 6).map((m) => `${esc(m.label)} ${Math.round(m.pct)}%`).join(' · ')}</p>` : ''}</div>
+    ${flows.length ? `<div><h2>Borders</h2><div class="e-rows">${flows.slice(0, 9).map((f) => `<div><span>${esc(euName(f.other))}</span><b style="color:${inOutColour(f.net)}">${Math.abs(f.net) < 10 ? 'idle' : inOut(f.net)}</b></div>`).join('')}</div></div>` : ''}</div>`;
+}
+function drawEurope() {
+  const cv = $('emap'); if (!europe || !euLand || shown !== 'europe') return;
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const u = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16, big = config.textSize === 'large' ? 1.2 : 1;
+  const mid = shifted('emap', E_HOME), k = Math.min(h / 3650, w / 3300) * euZoom, kx = 111 * Math.cos((E_HOME.lat * Math.PI) / 180) * k, ky = 111 * k;
+  const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
+  where.emap = { X, Y, kx, ky, w, h };
+  const layered = drawTiles(c, cv, mid, kx, ky, w, h), info = new Map(europe.countries.map((x) => [x.code, x]));
+  c.lineJoin = 'round'; c.lineWidth = 1 * u; c.strokeStyle = css('--bg');
+  for (const r of euLand) {
+    const n = info.get(r.id)?.netMw, on = n != null && Math.abs(n) >= 10;
+    c.fillStyle = on ? inOutColour(n) : css('--dim'); c.globalAlpha = on ? 0.22 + Math.min(0.33, Math.abs(n) / 22000) : layered ? 0.08 : 0.16;
+    c.beginPath(); for (const g of r.rings) { for (let i = 0; i < g.length; i += 2) (i ? c.lineTo(X(g[i + 1]), Y(g[i])) : c.moveTo(X(g[i + 1]), Y(g[i]))); c.closePath(); }
+    c.fill(); c.globalAlpha = 0.9; c.stroke();
+    if (r.id === euPick) { c.globalAlpha = 1; c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.stroke(); c.strokeStyle = css('--bg'); c.lineWidth = 1 * u; }
+  }
+  // Arrows, the way the power is going: wider with more of it, broken where the figure is hours old.
+  c.lineCap = 'butt';
+  for (const f of [...europe.flows].reverse()) {
+    const a = info.get(f.from), b = info.get(f.to), mine = euPick && (f.from === euPick || f.to === euPick); if (!a || !b || f.mw < 10) continue;
+    const x1 = X(a.lon), y1 = Y(a.lat), x2 = X(b.lon), y2 = Y(b.lat), len = Math.hypot(x2 - x1, y2 - y1), dx = (x2 - x1) / len, dy = (y2 - y1) / len;
+    const wide = (1.5 + Math.min(7, f.mw / 550)) * u, head = wide * 1.3 + 4 * u, s = len * 0.2, e = len * 0.8;
+    c.strokeStyle = c.fillStyle = mine ? inOutColour(f.to === euPick ? f.mw : -f.mw) : css('--text'); c.globalAlpha = mine ? 1 : euPick ? 0.15 : 0.8;
+    c.lineWidth = wide; c.setLineDash(f.live ? [] : [5 * u, 3 * u]);
+    c.beginPath(); c.moveTo(x1 + dx * s, y1 + dy * s); c.lineTo(x1 + dx * Math.max(s, e - head), y1 + dy * Math.max(s, e - head)); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.moveTo(x1 + dx * e, y1 + dy * e); c.lineTo(x1 + dx * (e - head) - dy * head * 0.75, y1 + dy * (e - head) + dx * head * 0.75); c.lineTo(x1 + dx * (e - head) + dy * head * 0.75, y1 + dy * (e - head) - dx * head * 0.75); c.closePath(); c.fill();
+  }
+  c.globalAlpha = 1; c.textBaseline = 'middle'; c.textAlign = 'center';
+  // Names, the chosen country first, then those moving the most, for as long as there is room.
+  const placed = [], beside = new Map(euPick ? europe.flows.filter((f) => f.from === euPick || f.to === euPick).map((f) => [f.from === euPick ? f.to : f.from, f]) : []);
+  const rank = (x) => (x.code === euPick ? 1e9 : beside.has(x.code) ? 1e6 + beside.get(x.code).mw : 0) + Math.abs(x.netMw || 0);
+  for (const x of [...europe.countries].sort((a, b) => rank(b) - rank(a))) {
+    const f = beside.get(x.code), sub = f ? (f.mw < 10 ? 'idle' : `${f.to === euPick ? 'sends' : 'gets'} ${pw(f.mw)}`) : euPick && x.code !== euPick ? '' : x.netMw == null ? '' : inOut(x.netMw);
+    if (euPick ? x.code !== euPick && !f : x.netMw == null) continue;
+    c.font = `700 ${15 * u * big}px system-ui, sans-serif`; const tw = Math.max(c.measureText(x.name).width, c.measureText(sub).width) + 8 * u, th = 35 * u * big;
+    const lx = X(x.lon) - tw / 2, ly = Y(x.lat) - th / 2; if (lx < 2 || ly < 2 || lx + tw > w - 2 || ly + th > h - 2) continue;
+    if (placed.some((q) => lx < q.x + q.tw && q.x < lx + tw && ly < q.y + q.th && q.y < ly + th)) continue;
+    placed.push({ x: lx, y: ly, tw, th });
+    c.fillStyle = css('--bg'); c.globalAlpha = 0.72; c.fillRect(lx, ly, tw, th); c.globalAlpha = 1;
+    c.fillStyle = css('--text'); c.fillText(x.name, lx + tw / 2, ly + th * 0.28);
+    c.font = `600 ${15 * u * big}px system-ui, sans-serif`; c.fillStyle = f ? css('--text') : inOutColour(x.netMw || 0); c.fillText(sub, lx + tw / 2, ly + th * 0.74);
+  }
+  c.textAlign = 'start';
+}
+function pickCountry(code) {
+  clearTimeout(euBack); euPick = code;
+  if (code) { euBack = setTimeout(() => pickCountry(null), 3 * 60e3); override = { view: 'europe', until: Math.max(override?.until || 0, Date.now() + 3 * 60e3) }; }
+  drawEuropeSide(); drawEurope();
+}
+$('emap').addEventListener('click', (e) => {
+  const m = where.emap; if (!m || !europe || Date.now() - lastDrag < 400) return;
+  const box = e.currentTarget.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, lat = (m.Y(0) - y) / m.ky, lon = (x - m.X(0)) / m.kx;
+  let hit = euLand.find((r) => r.rings.some((g) => insideRing(g, lat, lon)))?.id;
+  if (!europe.countries.some((c) => c.code === hit)) hit = [...europe.countries].map((c) => [Math.hypot(m.X(c.lon) - x, m.Y(c.lat) - y), c.code]).filter(([d]) => d < box.height / 16).sort((a, b) => a[0] - b[0])[0]?.[1];
+  pickCountry(hit && hit !== euPick ? hit : null);
+});
+$('e-list').addEventListener('click', (e) => { const c = e.target.closest('[data-c]')?.dataset.c; if (c) pickCountry(c); });
+$('e-detail').addEventListener('click', (e) => { if (e.target.closest('#e-back')) pickCountry(null); });
+let euZoomBack = null;
+function zoomEurope(by) {
+  euZoom = Math.min(6, Math.max(1, euZoom * by)); clearTimeout(euZoomBack); if (euZoom === 1) delete pan.emap;
+  else { euZoomBack = setTimeout(() => { euZoom = 1; drawEurope(); }, 2 * 60e3); override = { view: 'europe', until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; }
+  drawEurope();
+}
+$('e-in').addEventListener('click', () => zoomEurope(1.6)); $('e-out').addEventListener('click', () => zoomEurope(1 / 1.6));
+
+function refreshAll() { loadGrid(); loadFreq(); loadTrains(); loadRail(); loadFollow(); loadSteam(); loadPower(); loadEurope(); }
 setInterval(loadPower, 60_000);
+setInterval(loadEurope, 60_000);
 setInterval(loadSteam, 20_000);
 setInterval(tick, 1000);
 setInterval(pollConfig, 10_000);
@@ -1087,5 +1204,5 @@ setInterval(loadTrains, 30_000);
 setInterval(loadRail, 20_000);
 setInterval(loadFollow, 20_000);
 setInterval(drawFollow, 1000);
-addEventListener('resize', () => { drawMap(); drawPower(); });
+addEventListener('resize', () => { drawMap(); drawPower(); drawEurope(); });
 tick(); pollConfig();

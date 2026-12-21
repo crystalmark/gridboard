@@ -10,6 +10,7 @@ import { gridSnapshot, frequency } from './sources.js';
 import { departures } from './trains.js';
 import { followSnapshot } from './follow.js';
 import { steamSnapshot } from './charters.js';
+import { europeSnapshot } from './europe.js';
 import { powerSnapshot } from './power.js';
 import { placeOf } from './national.js';
 import { trainAt } from '../public/shared.js';
@@ -41,6 +42,7 @@ The display serves these (fetch them with a relative address like "/api/grid"). 
 - /api/rail → the national picture: { sample, centre:{name,lat,lon}, trains:[[lat,lon,code,lat2,lon2,id]] (code 0 on time, 1 5+ min late, 2 15+ min late, 3 freight, 4 cancelled, 5 steam or special; id can be null; lat2,lon2 is where it will be 40 seconds after the positions were worked out, age ms ago, so a view can move the dot between the two), stats:{moving,movingAnHourAgo,passenger,onTime,onTimePct,late15,avgLate15,cancelledToday,cancelledPct}, series:[{t,passenger,freight}] (today, every 10 min), disruption:{level,where,count,maxLate,text}|null, age (ms since the positions were worked out) } (movingAnHourAgo and cancelledPct are null until there is enough history). /api/rail/train?id=<id> → one train: { headcode, operator, from, to, departs, place, lat, lon, lateMin, kind, next:{name,at}, canFollow } (404 once it has finished). /api/rail/tracks?lat=53.96&lon=-2.02&km=20 → { lines:[[lat,lon,lat2,lon2]] }, the railway near a point.. /api/rail/stations → { stations:[[lat,lon]], labels:[{name,lat,lon}] } for drawing a map. Refresh /api/rail every 20 s or slower.
 - /api/follow → the train being followed (after follow_train): { configured (false, with nothing else, when no train is being followed), sample, now, train:{title,operator,lateMin,calls:[{name,lat,lon,t}]} } with t in epoch ms; train is null when none on that journey is showing.
 - /api/power → the power map's data: { plants:[{i,name,lat,lon,fuel (gas|nuclear|biomass|hydro|storage|wind|battery),cap,mw,cut,reported}] (cut = MW a unit has been told to turn down), curtailedMw, cables:[{name,country,mw,at:[lat,lon,lat2,lon2]}], regions:[{id,name,operator,intensity,index}] (intensity and index are missing when NESO is down), skies:[[lat,lon,windMph,windDeg,cloudPct]] }. /api/power/regions → [{id, rings:[[lat,lon,lat,lon,…]]}], the outlines of the 14 electricity regions, for drawing a map of Britain. /api/power/plant?i=<i> → { name, fuel, cap, units, history:[{t,mw}] (24 h), stale }. Refresh /api/power every 60 s or slower.
+- /api/europe → { now, countries:[{code,name,lat,lon,live,at,genMw,demandMw,netMw (positive = importing),mix:[{key,label,mw,pct}],mixAt}], flows:[{from,to,mw,at,live}] (from and to are country codes; power is going from → to), loading:{done,of}|null (it takes about 15 minutes after a restart to hear of every country), stale:[] }. at is epoch ms: figures marked live are under 45 minutes old, the rest up to six hours, so show the time. Any figure can be null. /api/europe/outlines → [{id (country code), rings:[[lat,lon,lat,lon,…]]}]. Refresh every 60 s or slower.
 - /api/steam → steam and special trains: { sample, now, site:{name,lat,lon}, miles, charters:[{id,headcode,name,operator,locomotive,title,state (waiting|unseen|moving|…),lat,lon,lateMin,from,to,starts (epoch ms),nextPlace,milesAway,hasRoute,route:[[lat,lon]]}] (name, operator and locomotive are often null), alert:{text}|null }. Refresh every 60 s or slower.
 - /api/station?name=Leeds → { station:{name,lat,lon,crs}, board:{ as /api/trains }, steam:[] } for any station by name or code.
 - /api/config → { version, config:{ theme, accent, textSize, orientation, view, station:{crs,name}, destination, place:{name,lat,lon}, postcode, steam:{site,miles}, follow, message, … }, customViews:[] }. The settings are under .config, not at the top. Use place for "where the display lives" instead of writing a town into the view.
@@ -90,7 +92,7 @@ export function createMcp({ store, device, access }) {
     }, { readOnlyHint: true });
   }
 
-  tool('set_view', 'Choose what the screen shows when no schedule rule applies: "grid", "power" (the power station map), "trains", "steam", a custom view by name, or "auto" to take turns. Naming one view shows only that view, all the time; to add a view to the ones already taking turns, use "auto" with rotate_views. With "auto", rotate_seconds sets how long each stays up and rotate_views which views take turns.',
+  tool('set_view', 'Choose what the screen shows when no schedule rule applies: "grid", "power" (the power station map), "europe" (imports and exports between European countries), "trains", "steam", a custom view by name, or "auto" to take turns. On the screen itself the menu has two groups: Power (region Britain, with Grid and Generators, which is "power"; or region Europe) and Trains (Departures, which is "trains"; Steam; Following); custom views come after them. Naming one view shows only that view, all the time; to add a view to the ones already taking turns, use "auto" with rotate_views. With "auto", rotate_seconds sets how long each stays up and rotate_views which views take turns.',
     { view: z.string(), rotate_seconds: z.number().optional(), rotate_views: z.array(z.string()).optional() },
     async ({ view, rotate_seconds, rotate_views }) => done(store.update({ view, ...(rotate_seconds ? { rotateSeconds: rotate_seconds } : {}), ...(rotate_views ? { rotateViews: rotate_views } : {}) }, `view → ${view}`), `The default view is now "${view}".`));
 
@@ -206,6 +208,9 @@ export function createMcp({ store, device, access }) {
       if (view === 'steam') {
         const snap = steamSnapshot(c);
         lines.push(`Steam finder${snap.sample ? ' (SAMPLE charters)' : ''}: ${snap.charters.length} charters; ${snap.alert ? 'alert: ' + snap.alert.text : 'no alert'}.`);
+      } else if (view === 'europe') {
+        const e = await europeSnapshot(c), gw1 = (mw) => (Math.abs(mw) / 1000).toFixed(1);
+        lines.push(`Europe${e.loading ? ` (still loading: ${e.loading.done} of ${e.loading.of})` : ''}: ${e.countries.filter((x) => x.netMw != null).sort((x, y) => x.netMw - y.netMw).map((x) => `${x.name} ${gw1(x.netMw)} GW ${x.netMw > 0 ? 'in' : 'out'}${x.live ? '' : ` (as at ${new Date(x.at).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' })})`}`).join(', ')}.`);
       } else if (view === 'follow') {
         const snap = await followSnapshot(c), t = snap.train, p = t && trainAt(t.calls, Date.now());
         lines.push(t ? `Following the ${t.title}${snap.sample ? ' (SAMPLE train)' : ''}: ${p.state === 'waiting' ? `leaves ${t.calls[0].name} in ${Math.round(p.etaMs / 60e3)} min` : p.state === 'arrived' ? 'arrived' : `${p.state}, next stop ${t.calls[p.next].name} in ${Math.round(p.etaMs / 60e3)} min, about ${p.speedMph} mph`}, ${t.lateMin ? t.lateMin + ' min late' : 'on time'}.` : 'Following, but no train on that journey is on the departure board just now.');

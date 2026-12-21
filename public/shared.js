@@ -1,12 +1,19 @@
 // Logic shared by the display (browser) and the server/tests (Node): defaults, validation and "which view now?".
-export const VIEWS = ['grid', 'power', 'trains', 'steam', 'follow'];
+export const VIEWS = ['grid', 'power', 'europe', 'trains', 'steam', 'follow'];
+// The menu at the top: two groups, and within Power a choice of region. Every built-in view is in exactly one place.
+export const MENU = [
+  { label: 'Power', regions: [{ label: 'Britain', views: ['grid', 'power'] }, { label: 'Europe', views: ['europe'] }] },
+  { label: 'Trains', regions: [{ label: '', views: ['trains', 'steam', 'follow'] }] },
+];
+export const VIEW_NAMES = { grid: 'Grid', power: 'Generators', europe: 'Europe', trains: 'Departures', steam: 'Steam', follow: 'Following' }; // as written on the screen
+export const menuPlace = (view) => { for (const group of MENU) for (const region of group.regions) if (region.views.includes(view)) return { group, region }; return null; };
 export const PANELS = ['mix', 'frequency', 'carbon', 'interconnectors', 'history', 'producers', 'weather'];
 export const THEMES = ['dark', 'light', 'amber'];
 export const ORIENTATIONS = ['landscape', 'portrait', 'landscape-flipped', 'portrait-flipped'];
 export const MAP_LAYERS = ['plain', 'street', 'terrain', 'satellite'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 // The display's data routes a custom view (and Claude, through read_data) may read. Nothing else on the display.
-export const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
+export const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|europe|europe\/outlines|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
 
 export const DEFAULT_CONFIG = {
   view: 'auto',                    // 'grid' | 'trains' | 'auto' (take turns) | the name of a custom view
