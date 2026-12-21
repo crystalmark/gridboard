@@ -11,10 +11,10 @@ export const DEFAULT_CONFIG = {
   rotateSeconds: 60,               // how long each view stays up when view is 'auto'
   rotateViews: ['grid', 'trains'], // what 'auto' takes turns between
   schedule: [],                    // [{ from: '06:30', to: '09:30', view: 'trains', days: ['mon', ...] }] first match wins
-  station: { crs: 'SKI', name: 'Skipton' },
+  station: { crs: 'YRK', name: 'York' },
   destination: null,               // { crs, name }: only show trains calling there
   follow: null,                    // { from: {crs,name}, to: {crs,name} } a journey, { charter: id } a steam special, or { train: id } one live train
-  steam: { site: { name: 'Skipton', lat: 53.9587, lon: -2.0259 }, miles: 10, alerts: true, tags: {} }, // the steam finder
+  steam: { site: { name: 'York', lat: 53.958, lon: -1.0932 }, miles: 10, alerts: true, tags: {} }, // the steam finder
   followMiles: 9,                  // how many miles the follow map shows from top to bottom
   trainRows: 6,
   mapArea: 'region',               // the train map: 'region' (about 50 miles around the station) or 'britain'
@@ -24,8 +24,8 @@ export const DEFAULT_CONFIG = {
   theme: 'dark',
   accent: null,                    // '#rrggbb' or null for the theme's own
   textSize: 'normal',              // 'normal' | 'large'
-  postcode: 'BD23',                // outward postcode for the regional carbon figure
-  place: { name: 'Skipton', lat: 53.962, lon: -2.017 }, // for the weather line
+  postcode: 'YO1',                 // outward postcode for the regional carbon figure
+  place: { name: 'York', lat: 53.959, lon: -1.082 }, // for the weather line
   message: '',                     // a line of text along the bottom of the screen
 };
 

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openStore } from './store.js';
+import { openStore, useHome } from './store.js';
 import { gridSnapshot, frequency } from './sources.js';
 import { powerSnapshot, plantDetail, REGIONS } from './power.js';
 import { departures } from './trains.js';
@@ -37,6 +37,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const MCP_KEY = process.env.GRIDBOARD_KEY || '';
 const BUILD = String(Date.now()); // the screen reloads itself when this changes, i.e. after an update and restart
 const DATA = process.env.GRIDBOARD_DATA || path.join(ROOT, 'var');
+useHome(process.env.GRIDBOARD_HOME || path.join(DATA, 'home.json'));
 const store = openStore(DATA);
 openSecrets(DATA);
 let vstpKept = false; // the first late plan after each start is kept as it arrived, for checking the feed's shape

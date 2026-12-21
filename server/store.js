@@ -5,6 +5,18 @@ import path from 'node:path';
 import { writeSafe, readKept } from './safe.js';
 import { DEFAULT_CONFIG, mergeConfig, isCustomName } from '../public/shared.js';
 
+// Where this particular display lives: a small file kept on the device, outside the program and its settings, naming
+// its own station, place, postcode and steam watch. They replace the program's defaults (York), so "reset to
+// defaults" and pi/reset-for-gift.sh come back to the owner's home, and the program itself names nobody's.
+export function useHome(file) {
+  let home; try { home = JSON.parse(readFileSync(file, 'utf8')); } catch { return false; }
+  const only = Object.fromEntries(['station', 'place', 'postcode'].filter((k) => home?.[k] != null).map((k) => [k, home[k]]));
+  if (home?.steam?.site) only.steam = { site: home.steam.site };
+  const r = mergeConfig(DEFAULT_CONFIG, only);
+  if (r.error) { console.error(`${file}: ${r.error}`); return false; }
+  Object.assign(DEFAULT_CONFIG, r.config); return true;
+}
+
 export function openStore(dir) {
   mkdirSync(path.join(dir, 'custom'), { recursive: true });
   const file = path.join(dir, 'config.json');

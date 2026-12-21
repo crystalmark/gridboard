@@ -235,6 +235,27 @@ class of train. Photographs there are free to show with a credit to Wikipedia / 
 - Steam specials are the exception worth doing first: once a charter is tagged with its locomotive (Claude's
   `tag_steam_train`), its name is known, and named engines have articles and photographs.
 
+## Licence and data
+
+The program is under the MIT licence (`LICENSE`). The data it ships with and the services it calls are not:
+
+| What | From | Terms |
+|---|---|---|
+| `server/data/stations-geo.json` | NaPTAN, Department for Transport | Open Government Licence v3 |
+| `server/data/tracks.json` | OpenStreetMap, via Overpass | © OpenStreetMap contributors, ODbL: credit them, and share changes to the data alike |
+| `server/data/plants.json` | Power Station Dictionary (OSUKED), Elexon BMRS | MIT; Elexon's BMRS licence |
+| `server/data/regions.json` | NESO licence-area outlines | NESO Open Data Licence |
+
+The display credits these on screen; a copy must keep the credits. Nothing in this repository is a key or an account.
+To run a copy you need your own free accounts (Network Rail open data, Rail Data Marketplace) and must meet each
+service's terms yourself, including Elexon, NESO, Sheffield Solar, Open-Meteo (non-commercial use only without a
+paid plan), postcodes.io, Wikipedia, and whichever map tiles you switch on (OpenStreetMap's and Esri's tile servers
+allow light personal use, not a public site).
+
+The program's default place is York. A display's own home (station, place, postcode, steam watch) is a small file
+on the device, `/etc/gridboard/home.json`, written by `pi/reset-for-gift.sh --keep-place`; "reset to defaults"
+returns there.
+
 ## Not built yet
 
 Power cuts (see above), the generative music, a physical button, an ESP32 side gadget.

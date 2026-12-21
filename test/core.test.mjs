@@ -137,6 +137,7 @@ test('rail logins: kept in a private file, only the known names, cleared on rese
 import { sampleCharters, approach, steamSnapshot } from '../server/charters.js';
 test('steam finder: sample charters, how near a route comes, the alert, tags', () => {
   const now = Date.UTC(2026, 11, 19, 14, 0), cfg = structuredClone(DEFAULT_CONFIG);
+  cfg.steam.site = { name: 'Skipton', lat: 53.9587, lon: -2.0259 };
   const all = sampleCharters(now); assert.ok(all.length >= 4);
   const dalesman = all.find((c) => c.headcode === '1Z52'); assert.ok(dalesman, 'a Dalesman is around');
   const ap = approach(dalesman.route, cfg.steam.site); assert.ok(ap.miles < 1, 'it goes through Skipton');
@@ -320,4 +321,20 @@ test('allow this computer: asked, allowed by the screen, listed, removed; privat
   a.remove(r.fingerprint); assert.deepEqual(a.list(), []);
   a.request({ name: 'No', key }); a.answer(a.ask().id, false);
   assert.deepEqual(a.list(), []); assert.equal(a.status().lastAnswer.result, 'declined');
+});
+
+test("a display's home: its own station and place replace the defaults, and a bad file is ignored", () => {
+  const dir = fsx.mkdtempSync(nodePath.join(osx.tmpdir(), 'gb-home-')), file = nodePath.join(dir, 'home.json');
+  const before = structuredClone(DEFAULT_CONFIG);
+  assert.equal(before.station.crs, 'YRK'); assert.equal(storeX.useHome(file), false);
+  fsx.writeFileSync(file, JSON.stringify({ station: { crs: 'nope' }, theme: 'amber' })); assert.equal(storeX.useHome(file), false);
+  assert.deepEqual(DEFAULT_CONFIG, before);
+  fsx.writeFileSync(file, JSON.stringify({ station: { crs: 'LDS', name: 'Leeds' }, place: { name: 'Leeds', lat: 53.8, lon: -1.55 }, postcode: 'LS1', steam: { site: { name: 'Leeds', lat: 53.79, lon: -1.55 } }, theme: 'amber' }));
+  try {
+    assert.equal(storeX.useHome(file), true);
+    const s = storeX.openStore(nodePath.join(dir, 'data'));
+    assert.equal(s.get().config.station.name, 'Leeds'); assert.equal(s.get().config.postcode, 'LS1');
+    assert.equal(s.get().config.steam.site.name, 'Leeds'); assert.equal(s.get().config.steam.miles, before.steam.miles);
+    assert.equal(s.get().config.theme, before.theme, 'only the place is taken from the file');
+  } finally { Object.assign(DEFAULT_CONFIG, before); }
 });
