@@ -184,6 +184,27 @@ The first four share one way of asking: `https://<portal>/api/explore/v2.1/catal
   `pi/push.sh`. Until then the view should say which regions it covers so a blank area is not read as "no cuts".
 - A national "homes without power" total needs all six; with two it is a partial figure and should be labelled so.
 
+## More ideas for the owner
+
+Both of these can be asked of Claude as custom views. Checked on 21 December 2026: Wikipedia's summary service
+(`https://en.wikipedia.org/api/rest_v1/page/summary/<Article_title>`) needs no key, can be read from a custom view,
+and gives a short description and a photograph (`thumbnail.source`) for a power station, a locomotive class or a
+class of train. Photographs there are free to show with a credit to Wikipedia / Wikimedia Commons.
+
+**Photos and details of generating sites** ("show a photo and some facts about each power station, biggest first").
+- `/api/power` lists every site with its name, fuel, capacity and output now.
+- Most large stations have a Wikipedia article (Heysham, Drax, Dinorwig, Hornsea). The article title is not always
+  the site's name here ("Heysham 1" is "Heysham nuclear power station"), so Claude should search for the title and
+  leave the photo out where nothing fits, never show a wrong one. Small wind farms and new batteries often have none.
+
+**Photos and details of individual trains** ("when I follow a train, show what kind of train it is").
+- What the display knows about a train is its headcode, operator, journey and lateness (`/api/follow`). It does
+  NOT know which actual unit or locomotive is running: no free feed says. So an honest view shows the kind of train
+  that operator normally runs on that route (Northern's Skipton to Leeds trains are Class 331 or 333), labelled
+  "typical", not a claim about the train in front of you.
+- Steam specials are the exception worth doing first: once a charter is tagged with its locomotive (Claude's
+  `tag_steam_train`), its name is known, and named engines have articles and photographs.
+
 ## Not built yet
 
 Power cuts (see above), the generative music, a physical button, an ESP32 side gadget.
