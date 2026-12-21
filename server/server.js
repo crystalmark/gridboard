@@ -16,7 +16,7 @@ import { openAccess } from './access.js';
 import { wifiStatus, wifiJoin } from './wifi.js';
 import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nationalSnapshot, onVstp, vstpStatus, useSchedules } from './national.js';
 import { followSnapshot } from './follow.js';
-import { keepScreenTurned } from './screen.js';
+import { keepScreenTurned, turnNow } from './screen.js';
 import { startSchedule, scheduleStatus, addVstp, findSchedule } from './schedule.js';
 import { steamSnapshot, sampleCharters, liveCharters, approach } from './charters.js';
 import { ORIENTATIONS } from '../public/shared.js';
@@ -189,9 +189,11 @@ const server = http.createServer(async (req, res) => {
       if (b.do === 'theme') { patch = { theme: String(b.theme) }; why = 'theme'; }
       if (b.do === 'textSize') { patch = { textSize: String(b.size) }; why = 'text size'; }
       if (b.do === 'turn') { patch = { orientation: ORIENTATIONS[(ORIENTATIONS.indexOf(s.config.orientation) + 1) % ORIENTATIONS.length] }; why = 'screen turned'; }
+      if (b.do === 'view') { patch = { view: String(b.view) }; why = `view ${b.view}`; }
       if (b.do === 'mapArea') { patch = { mapArea: s.config.mapArea === 'britain' ? 'region' : 'britain' }; why = 'map area'; }
       if (!patch) return json(res, 200, { ok: false, message: 'That station is not one the display knows.' });
       const r = store.update(patch, why);
+      if (!r.error && b.do === 'turn') turnNow(store.get().config.orientation);
       return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true });
     }
     if (p === '/api/follow/zoom' && req.method === 'POST') {

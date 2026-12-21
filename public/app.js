@@ -32,8 +32,9 @@ async function pollConfig() {
   } catch { /* keep going on what we have */ }
 }
 // "Allow this computer": Claude on the owner's computer has asked to be let in over SSH. Only a tap here answers it.
-let asking = null;
+let asking = null, askAt = 0;
 function showAsk(a) {
+  if (a && !asking) askAt = Date.now();
   asking = a || null; $('ask').hidden = !asking;
   if (asking) { $('ask-title').textContent = `Allow ${asking.name} to log in?`; $('ask-print').textContent = asking.fingerprint; }
 }
@@ -522,16 +523,18 @@ function drawFollow() {
 // Touch --------------------------------------------------------------------------------------------------------------
 // A tap opens a sheet of detail over the view; buttons on it change what the display shows (on the display's own
 // screen only: anywhere else, such as a TV showing this page, they do nothing and say so).
-let sheetTimer = null;
-function openSheet(html) {
+let sheetTimer = null, sheetAt = 0;
+function openSheet(html, stay = 2 * 60_000) {
+  if ($('sheet').hidden) sheetAt = Date.now();
   $('sheet-body').innerHTML = html; $('sheet').hidden = false;
-  clearTimeout(sheetTimer); sheetTimer = setTimeout(closeSheet, 60_000);
+  clearTimeout(sheetTimer); sheetTimer = setTimeout(closeSheet, stay);
   override = { view: shown, until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; // stay on this view meanwhile
 }
 function closeSheet() { $('sheet').hidden = true; clearTimeout(sheetTimer); if (picked) { picked = null; drawDots(); } if (pickedPlant != null) { pickedPlant = null; drawPower(); } }
 async function act(what) {
   let r; try { r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = null; }
   if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'Change on the display or via Claude.')}</p>`); return; }
+  if (what.do === 'view') { closeSheet(); await pollConfig(); override = null; tick(); return; }
   if (['theme', 'textSize', 'turn', 'place'].includes(what.do)) { const view = shown; await pollConfig(); if (what.do === 'place') loadGrid(); override = { view, until: Date.now() + 2 * 60e3 }; tick(); settingsSheet(); return; } // stay on the sheet to see the change
   closeSheet();
   // Following (or stopping) changes the view, and a new board station is shown on the Trains screen; everything else
@@ -544,14 +547,18 @@ async function act(what) {
 const TURNS = { landscape: 'Landscape', portrait: 'Portrait', 'landscape-flipped': 'Landscape, flipped', 'portrait-flipped': 'Portrait, flipped' };
 function settingsSheet() {
   const pick = (label, what, on) => actBtn(label, what, on ? 'main' : '');
+  const cap = (v) => v.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
   openSheet(`<h1>Settings</h1>
-    <p class="dim">Theme</p><div class="sheet-actions">${THEMES.map((t) => pick(t[0].toUpperCase() + t.slice(1), { do: 'theme', theme: t }, config.theme === t)).join('')}</div>
-    <p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div>
-    <p class="dim">Screen · ${TURNS[config.orientation] || 'Landscape'}</p><div class="sheet-actions">${actBtn('Turn ↻', { do: 'turn' })}<button id="open-setup">Wifi and accounts</button></div>
-    <p class="dim">Place · ${esc(config.place?.name || '–')} ${esc(config.postcode || '')}</p><div class="sheet-actions"><button id="set-place">Change</button></div>
+    <p class="dim">Show</p><div class="sheet-actions">${pick('Take turns', { do: 'view', view: 'auto' }, config.view === 'auto')}${[...VIEWS.filter((v) => v !== 'follow'), ...customViews].map((v) => pick(cap(v), { do: 'view', view: v }, config.view === v)).join('')}</div>
+    <div class="set-grid">
+      <div><p class="dim">Theme</p><div class="sheet-actions">${THEMES.map((t) => pick(cap(t), { do: 'theme', theme: t }, config.theme === t)).join('')}</div></div>
+      <div><p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div></div>
+      <div><p class="dim">Screen · ${TURNS[config.orientation] || 'Landscape'}</p><div class="sheet-actions">${actBtn('Turn ↻', { do: 'turn' })}<button id="open-setup">Wifi and accounts</button></div></div>
+      <div><p class="dim">Place · ${esc(config.place?.name || '–')} ${esc(config.postcode || '')}</p><div class="sheet-actions"><button id="set-place">Change</button></div></div>
+    </div>
     <p class="dim">Claude extension</p><p id="set-claude" class="keyline">${claudeLine()}</p>
     <p class="dim">Computers allowed to log in</p><div id="set-computers" class="computers">${computersList()}</div>
-    <div id="set-restore" ${canRestore ? '' : 'hidden'}><p class="dim">Software</p><div class="sheet-actions"><button id="restore">Restore saved version</button></div></div>`);
+    <div id="set-restore" ${canRestore ? '' : 'hidden'}><p class="dim">Software</p><div class="sheet-actions"><button id="restore">Restore saved version</button></div></div>`, 10 * 60_000); // long enough to copy the key across
   $('restore').addEventListener('click', () => {
     openSheet(`<h1>Restore saved version?</h1><p>Puts the display's last saved software back and restarts it</p><p class="dim">Settings and custom views are kept · changed software is kept aside</p>
       <div class="sheet-actions"><button id="restore-yes" class="main">Restore</button><button id="restore-no">Cancel</button></div>`);
@@ -565,6 +572,7 @@ let claudeInfo = null, computers = null, canRestore = false;
 const computersList = () => (!computers ? '…' : !computers.length ? 'None' : computers.map((c) => `<div><span>${esc(c.name)}</span><button data-forget="${esc(c.fingerprint)}">Remove</button></div>`).join(''));
 $('sheet-body').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-forget]'); if (!b) return;
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Remove?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Remove'; } }, 4000); return; }
   try { await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'accessRemove', fingerprint: b.dataset.forget }) }); } catch { return; }
   settingsSheet();
 });
@@ -575,7 +583,7 @@ async function quick(what) {
   await pollConfig(); override = { view, until: Date.now() + 2 * 60e3 }; tick();
 }
 $('q-theme').addEventListener('click', () => { if (config) quick({ do: 'theme', theme: THEMES[(THEMES.indexOf(config.theme) + 1) % THEMES.length] }); });
-$('q-turn').addEventListener('click', () => { if (config) quick({ do: 'turn' }); });
+$('q-set').addEventListener('click', () => { if (config) settingsSheet(); });
 let clockDown = 0;
 $('clock').addEventListener('pointerdown', () => { clockDown = Date.now(); });
 $('clock').addEventListener('click', () => { if (config && Date.now() - clockDown < 1500) settingsSheet(); }); // a long hold opens setup instead
@@ -591,8 +599,16 @@ async function findPlace(q) {
 $('sheet').addEventListener('click', (e) => { if (e.target.closest('#set-place')) { closeSheet(); document.dispatchEvent(new CustomEvent('gridboard-type', { detail: { title: 'Place', ok: 'Search', hint: 'Town, or first half of postcode', done: findPlace } })); } });
 $('sheet').addEventListener('click', (e) => { if (e.target.closest('#open-setup')) { closeSheet(); document.dispatchEvent(new Event('gridboard-setup')); } });
 $('sheet-x').addEventListener('click', closeSheet);
+// A sheet opens under the finger that asked for it: for a moment it takes no taps, so the second tap of an unsteady
+// double tap cannot press whatever has just appeared there. The same for the "Allow this computer?" question.
+$('sheet').addEventListener('click', (e) => { if (Date.now() - sheetAt < 450) { e.stopPropagation(); e.preventDefault(); } }, true);
+$('ask').addEventListener('click', (e) => { if (Date.now() - askAt < 1200) { e.stopPropagation(); e.preventDefault(); } }, true);
+// No browser menu on a long press: there is no keyboard to get out of it with.
+addEventListener('contextmenu', (e) => e.preventDefault());
 $('sheet').addEventListener('click', (e) => {
   if (e.target === $('sheet')) return closeSheet();
+  const f = e.target.closest('[data-ask-follow]');
+  if (f) { const q = JSON.parse(f.dataset.askFollow); return openSheet(`<h1>${esc(q.due)} to ${esc(q.to)}</h1><p>From ${esc(q.from)}</p><p class="dim">The display switches to a close-up of this train</p><div class="sheet-actions">${actBtn('Follow', { do: 'follow', from: q.from, to: q.to }, 'main')}<button data-station="${esc(q.from)}">Back</button></div>`); }
   const b = e.target.closest('[data-act],[data-station],[data-steam]'); if (!b) return;
   if (b.dataset.act) act(JSON.parse(b.dataset.act)); else if (b.dataset.station) openStation(b.dataset.station); else { closeSheet(); followSteam(b.dataset.steam); }
 });
@@ -604,7 +620,7 @@ async function openStation(name) {
   let d; try { d = await getJson(`api/station?name=${encodeURIComponent(name)}`); } catch { return openSheet(`<h1>${esc(name)}</h1><p>No data</p>`); }
   const b = d.board, st = d.station;
   const rows = !b ? '<p class="dim">No departure board</p>' : b.services.length
-    ? `<div class="sheet-rows">${b.services.map((x) => `<button data-act="${esc(JSON.stringify({ do: 'follow', from: st.name, to: x.destination }))}"><b>${esc(x.due)}</b><span>${esc(x.destination)}</span><span>${x.platform ? 'P' + esc(x.platform) : ''}</span><span class="${x.status}">${x.status === 'ontime' ? 'On time' : esc(x.expected)}</span><i>${d.local ? 'Follow ›' : ''}</i></button>`).join('')}</div>`
+    ? `<div class="sheet-rows">${b.services.map((x) => `<button ${d.local ? `data-ask-follow="${esc(JSON.stringify({ from: st.name, to: x.destination, due: x.due }))}"` : ''}><b>${esc(x.due)}</b><span>${esc(x.destination)}</span><span>${x.platform ? 'P' + esc(x.platform) : ''}</span><span class="${x.status}">${x.status === 'ontime' ? 'On time' : esc(x.expected)}</span><i>${d.local ? 'Follow ›' : ''}</i></button>`).join('')}</div>`
     : `<p class="dim">${b.error ? 'Departures unavailable' : 'No departures in next 2 h'}</p>`;
   const steamLines = d.steam.map((x) => `<p>🚂 <b>${esc(x.headcode)} ${esc(x.name || '')}</b> ${x.calls ? 'calls' : 'passes'} ~${clockFmt.format(x.at)}${d.steamSample ? ' <span class="badge">SAMPLE</span>' : ''}</p>`).join('');
   openSheet(`<h1>${esc(st.name)}<small>${esc(st.crs || '')}</small></h1><p class="dim">Departures${sampleBadge(b?.sample)}</p>${rows}${steamLines}
@@ -641,8 +657,8 @@ for (const id of ['map', 'fmap', 'smap']) $(id).addEventListener('click', (e) =>
   const s = nearest(m, [...(m.extra || []).map((c) => [c.lat, c.lon, c.name]), ...backdrop.stations], x, y, reach * 1.2);
   if (s) openStation(s[2]);
 });
-// A tap on a steam train follows it straight away; one with no known route (nothing to follow) shows what is known.
-function tapCharter(c) { if (c.hasRoute !== false) followSteam(c.id); else openCharter(c); }
+// A tap on a steam train shows what is known about it, with a Follow button when its route is known.
+function tapCharter(c) { openCharter(c); }
 function openCharter(c) {
   const kind = { yes: 'Steam', likely: 'Likely steam', unknown: 'Special', no: 'Not steam' }[c.steam];
   openSheet(`<h1>${esc(c.headcode)}<small>${esc(c.name || '')}</small>${sampleBadge(steam.sample)}</h1>
@@ -651,7 +667,7 @@ function openCharter(c) {
     ${c.reported?.place ? `<p>Last report <b>${esc(c.reported.place)}</b> ${clockFmt.format(c.reported.at)} · ${c.lateMin ? `${c.lateMin} min late` : 'on time'}</p>` : ''}
     <p>${c.state === 'unseen' ? 'Planned · no live report' : c.state === 'waiting' ? `Departs ${esc(c.from)} ${clockFmt.format(c.starts)}` : `${c.milesAway} mi from ${esc(steam.site.name)}${c.nextPlace ? ' · next ' + esc(c.nextPlace) : ''}${c.speedMph ? ` · ~${c.speedMph} mph` : ''}`}</p>
     ${c.site && !c.site.passed && c.site.at ? `<p>Passes ${esc(steam.site.name)} <b>~${clockFmt.format(c.site.at)}</b></p>` : ''}
-    <div class="sheet-actions">${c.hasRoute ? `<button class="main" data-steam="${esc(c.id)}">Follow</button>` : ''}${c.nextPlace ? `<button data-station="${esc(c.nextPlace)}">${esc(c.nextPlace)} station ›</button>` : ''}</div>`);
+    <div class="sheet-actions">${c.hasRoute !== false ? `<button class="main" data-steam="${esc(c.id)}">Follow</button>` : ''}${c.nextPlace ? `<button data-station="${esc(c.nextPlace)}">${esc(c.nextPlace)} station ›</button>` : ''}</div>`);
 }
 // Trains screen: a row of the board, the station's name, the map's reach.
 $('rows').addEventListener('click', (e) => {
@@ -665,6 +681,7 @@ $('rows').addEventListener('click', (e) => {
 $('stn').addEventListener('click', () => openStation($('stn').textContent));
 $('map-area').addEventListener('click', () => { tzoom = 1; act({ do: 'mapArea' }); });
 // Follow screen: a stop in the list opens its station; the train's own tag offers to stop following.
+$('f-unfollow').addEventListener('click', () => act({ do: 'unfollow' }));
 $('f-calls').addEventListener('click', (e) => { const n = e.target.closest('[data-station]')?.dataset.station; if (n) openStation(n); });
 $('f-tag').addEventListener('click', () => openSheet(`<h1>${esc($('f-title').textContent)}</h1><p>${esc($('f-where').textContent)}</p><p class="dim">${esc($('f-next').textContent)}</p><div class="sheet-actions">${actBtn('Stop following', { do: 'unfollow' }, 'main')}</div>`));
 // Grid screen: a fuel, a cable, a moment in the last 24 hours, and what the two dials mean.

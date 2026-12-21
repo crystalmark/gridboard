@@ -11,6 +11,7 @@ const postJson = async (path, body) => { try { return await (await fetch(api(pat
 
 const STEPS = [['wifi', 'Wifi'], ['rail', 'Departures'], ['nr', 'Train map'], ['done', 'Finish']];
 let open = false, step = 'wifi', wifi = null, setup = null, busy = false, typing = false;
+let offlineFor = 0, byItself = false; // how many checks in a row found no wifi; whether setup opened without being asked
 const show = (pane) => {
   for (const p of ['setup-list', 'setup-entry', 'setup-info', 'setup-done', 'setup-busy']) $(p).hidden = p !== pane;
   const ok = { wifi: wifi?.connected, rail: setup?.departures, nr: setup?.map };
@@ -24,10 +25,16 @@ async function check() {
   try { wifi = await getJson('api/wifi'); setup = await getJson('api/setup'); } catch { return; }
   if (wifi.supported === undefined || setup.done === undefined) return;   // not the display's own screen
   const offline = wifi.supported && !wifi.connected;
-  if (!open && (offline || (!setup.done && (wifi.supported || demo)))) { open = true; $('setup').hidden = false; go(offline || demo ? 'wifi' : 'rail'); }
+  offlineFor = offline ? offlineFor + 1 : 0;
+  // Wifi that drops for a moment (the router restarting, the Pi still joining at switch-on) must not put the setup
+  // screen up: it has to be gone for four checks running, about half a minute. And if setup did open by itself and
+  // the wifi then comes back, it goes away again.
+  if (open && byItself && wifi.connected && setup.done && step === 'wifi') return close();
+  if (!open && !setup.done && (wifi.supported || demo)) { open = true; byItself = false; $('setup').hidden = false; go(offline || demo ? 'wifi' : 'rail'); }
+  else if (!open && offlineFor >= 4) { open = true; byItself = true; $('setup').hidden = false; go('wifi'); }
   else if (open && step === 'wifi') drawWifi();
 }
-function close() { open = false; $('setup').hidden = true; $('steps').style.visibility = ''; }
+function close() { open = false; byItself = false; typed.clear(); $('setup').hidden = true; $('steps').style.visibility = ''; }
 function go(to) { step = to; ({ wifi: drawWifi, rail: () => info('rail'), nr: () => info('nr'), done: drawDone })[to](); }
 
 // Wifi ---------------------------------------------------------------------------------------------------------------
@@ -45,15 +52,15 @@ $('nets').addEventListener('click', (e) => {
     busy = true; working(`Joining ${net.ssid}…`);
     const r = await postJson('api/wifi/join', { ssid: net.ssid, password });
     busy = false;
-    if (!r.ok) { if (net.secure) return ask(r.message, true); drawWifi(); $('setup-lead').textContent = r.message; return; }
+    if (!r.ok) { if (net.secure) return ask(r.message, true, password); drawWifi(); $('setup-lead').textContent = r.message; return; }
     try { wifi = await getJson('api/wifi'); setup = await getJson('api/setup'); } catch { /* next check will catch up */ }
     go(setup?.done ? 'done' : 'rail');
   };
-  const ask = (msg, bad) => entry({ title: `Password for ${net.ssid}`, ok: 'Join', hint: msg || 'It is usually on a sticker on the back of the wifi box. Capital letters matter.', bad, back: drawWifi, done: join });
+  const ask = (msg, bad, was) => entry({ title: `Password for ${net.ssid}`, ok: 'Join', value: was, hint: msg || 'It is usually on a sticker on the back of the wifi box. Capital letters matter.', bad, back: drawWifi, done: join });
   if (net.secure) ask(); else join(null);
 });
 $('rescan').addEventListener('click', async () => { $('nets').innerHTML = '<div class="none">Looking for wifi networks…</div>'; try { wifi = await getJson('api/wifi', 'rescan=1'); } catch { /* keep the old list */ } drawWifi(); });
-$('wifi-skip').addEventListener('click', () => go('rail'));
+$('wifi-skip').addEventListener('click', () => (setup?.done ? close() : go('rail'))); // set up already: straight back to the display
 
 // The two rail logins ----------------------------------------------------------------------------------------------------
 const INFO = {
@@ -85,7 +92,7 @@ const saved = async (path, body, label, retry) => {
   try { setup = await getJson('api/setup'); } catch { /* shown as it was */ }
   working(r.message); setTimeout(() => go(INFO[step].next), 2200);
 };
-const railKey = (msg) => entry({ title: 'Your Live Departure Board key', ok: 'Save', hint: msg || 'Type the key exactly as the website shows it. Capital letters matter.', bad: !!msg, back: () => info('rail'), done: (key) => saved('api/setup/rail', { key }, 'Checking the key…', railKey) });
+const railKey = (msg, was) => entry({ title: 'Your Live Departure Board key', ok: 'Save', value: was, hint: msg || 'Type the key exactly as the website shows it. Capital letters matter.', bad: !!msg, back: () => info('rail'), done: (key) => saved('api/setup/rail', { key }, 'Checking the key…', (m) => railKey(m, key)) });
 const nrUser = (msg, was = '') => entry({ title: 'Network Rail account: e-mail address', ok: 'Next', value: was, hint: msg || 'The e-mail address the account was made with.', bad: !!msg, back: () => info('nr'),
   done: (user) => entry({ title: 'Network Rail account: password', ok: 'Sign in', hint: `For ${user}. Capital letters matter.`, back: () => nrUser('', user), done: (pass) => saved('api/setup/nr', { user, pass }, 'Signing in to Network Rail…', (m) => nrUser(m, user)) }) });
 
@@ -110,14 +117,15 @@ const LAYERS = {
   symbols: ['!"£$%^&*()', '-_=+[]{};:', "'#~,<>/?\\|", '`€'],
 };
 let field = null, layer = 'lower';
-function entry({ title, ok, hint, bad, value = '', back, done }) {
-  field = { value, back, done }; layer = 'lower'; typing = true;
+const typed = new Map(); // what was typed under each heading, so a wrong answer or a tap on Back does not mean typing it all again
+function entry({ title, ok, hint, bad, value, back, done }) {
+  field = { title, value: value ?? typed.get(title) ?? '', back, done }; layer = 'lower'; typing = true;
   $('entry-title').textContent = title; $('entry-ok').textContent = ok;
   $('entry-msg').textContent = hint; $('entry-msg').className = bad ? 'bad' : '';
   drawKeys(); show('setup-entry');
 }
 function drawKeys() {
-  $('pass').textContent = field.value;
+  $('pass').textContent = field.value; $('pass').scrollLeft = $('pass').scrollWidth; // a long key: the end being typed stays in view
   const rows = LAYERS[layer].map((r) => [...r].map((k) => `<button data-k="${esc(k)}">${esc(k)}</button>`));
   rows[3].unshift(`<button class="wide${layer === 'upper' ? ' on' : ''}" data-act="shift">CAPITALS</button>`);
   rows[3].push('<button class="wide" data-act="del">⌫ Rub out</button>');
@@ -131,7 +139,7 @@ $('keys').addEventListener('pointerdown', (e) => {
   if (act === 'shift') layer = layer === 'upper' ? 'lower' : 'upper';
   else if (act === 'sym') layer = layer === 'symbols' ? 'lower' : 'symbols';
   else if (act === 'del') field.value = field.value.slice(0, -1);
-  else if (act === 'back') { const f = field; field = null; typing = false; return f.back(); }
+  else if (act === 'back') { const f = field; typed.set(f.title, f.value); field = null; typing = false; return f.back(); }
   else if (field.value.length < 200) field.value += b.dataset.k;
   drawKeys();
 });

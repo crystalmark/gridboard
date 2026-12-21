@@ -60,6 +60,7 @@ Holding a finger on the clock for three seconds opens setup again later (a diffe
 
     sudo /opt/gridboard/pi/reset-for-gift.sh               # forget wifi, settings, custom views and rail logins
     sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail   # the same, but keep the rail logins you typed in
+    sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail --keep-place   # and keep its station and place as its home
 
 It prints the display key for the card and switches the Pi off. Next time it is plugged in it opens on setup.
 
@@ -88,7 +89,12 @@ Every screen answers a tap with a sheet of detail in the same style (it closes a
   points, "follow this train"), and a button for region or all of Britain.
 - Follow: any station on the map or in the list; the train's tag offers "stop following".
 - Steam: a tap on a train, on the map or in the list, follows it at once (one with no known route shows its details).
-- Quick buttons beside the clock: ◐ steps through the themes, ↻ turns the screen a quarter turn.
+- Beside the clock: ◐ steps through the themes, ⚙ opens settings (so does a tap on the clock). Settings has what the
+  display shows (take turns, or one screen all the time), theme, text size, turning the screen, wifi and accounts,
+  and the place. "Large" text enlarges the labels and notes; the big figures and the board stay as they are.
+- The Follow screen has its own "Stop following" button. Following always asks first: a tap on a departure or a
+  steam train opens its details, with a Follow button.
+- Setup appears by itself only when wifi has been gone for about half a minute, and goes away when it comes back.
 - Settings: a tap on the clock opens theme (dark, light, amber), text size, "Turn" for which way up the screen is,
   the way into wifi and account setup, the place (town or postcode district, for the weather line and the local carbon figure), and the address and key the Claude extension asks for. Holding the clock for three seconds still opens setup directly.
 - Grid: headline figures along the top, one bar of where the electricity is coming from, a frequency dial, and a
@@ -107,9 +113,10 @@ Station codes for all of Britain come from github.com/davwheat/uk-railway-statio
 
 ## Steam finder
 
-The Steam tab maps every charter train with its route, lists them with when each passes the chosen place (Skipton,
-10 miles, to start with), and a gold banner appears on every view when one is near or due within the hour. Tapping
-the banner or a row follows that train with its whole route in gold. Through Claude: "any steam trains today?",
+The Steam tab maps every charter train with its route, lists them with when each passes the chosen place (the
+display's home, 10 miles, to start with), and a gold banner appears on every view when one is near or due within the
+hour. Tapping the banner follows that train with its whole route in gold; a row or a train on the map opens its
+details, with a Follow button. Through Claude: "any steam trains today?",
 "alert me within 15 miles of Settle", "1Z52 is Flying Scotsman", "follow the Fellsman".
 
 What it can and cannot know: rail data marks a train as a special (a "Z" headcode: 1Z a charter, 5Z its empty

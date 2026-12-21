@@ -11,4 +11,5 @@ function apply(orientation) {
   execFile('wlr-randr', ['--output', process.env.GRIDBOARD_OUTPUT || 'DSI-1', '--transform', TURNS[orientation] || TURNS.landscape], { env, timeout: 8000 }, (err) => { if (!err) applied = orientation; });
 }
 // Checked every few seconds: picks up a changed setting, and the desktop not having started yet at boot.
+export const turnNow = (orientation) => apply(orientation); // a tap on Turn: no waiting for the next check
 export function keepScreenTurned(getOrientation) { const tick = () => apply(getOrientation()); tick(); setInterval(tick, 4000); }
