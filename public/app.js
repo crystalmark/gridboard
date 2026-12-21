@@ -11,6 +11,11 @@ const FUEL_ORDER = ['nuclear', 'biomass', 'hydro', 'gas', 'imports', 'storage', 
 let config = null, version = 0, build = null, customViews = [];
 let shown = null;                 // the view on screen
 let override = null;              // { view, until }: a tap on a tab holds that view for ten minutes
+// A reload of the page (the code was updated, or someone pressed refresh) comes back to the screen that was showing,
+// not to the saved view: the screen and how long it was being held are noted every second, and picked up again if
+// the note is under a minute old. Kept for this tab only.
+try { const was = JSON.parse(sessionStorage.getItem('gridboard-screen') || 'null'); if (was?.view && Date.now() - was.at < 60e3) override = { view: was.view, until: Math.max(was.until || 0, Date.now() + 2 * 60e3) }; } catch { /* starts on the saved view */ }
+const noteScreen = () => { try { if (shown) sessionStorage.setItem('gridboard-screen', JSON.stringify({ view: shown, until: override?.until || 0, at: Date.now() })); } catch { /* not remembered */ } };
 const failing = new Set();
 
 function setStatus() { const el = $('status'); el.hidden = !failing.size; el.textContent = failing.has('config') ? 'Reconnecting…' : failing.size ? 'Waiting for fresh data…' : ''; }
@@ -50,6 +55,7 @@ function tick() {
   $('clock').textContent = clockFmt.format(new Date());
   if (!config) return;
   if (override && Date.now() > override.until) override = null;
+  noteScreen();
   let view = override?.view || resolveView(config);
   if ((!VIEWS.includes(view) && !customViews.includes(view)) || (view === 'follow' && !config.follow)) view = 'grid';
   if (view !== shown) {
