@@ -76,6 +76,11 @@ RULES
 raspi-config nonint do_wifi_country GB || true
 rfkill unblock wifi || true
 
+# Night dimming turns the panel's own backlight down: the display's user may set it (and nothing else in /sys).
+usermod -aG video "$RUN_AS" || true
+printf '%s\n' 'SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"' > /etc/udev/rules.d/60-gridboard-backlight.rules
+udevadm control --reload 2>/dev/null || true; udevadm trigger --subsystem-match=backlight --action=add 2>/dev/null || true
+
 # The screen: never blank, the name gridboard.local on the network, and the kiosk at login.
 raspi-config nonint do_blanking 1 || true
 [ "$(hostname)" = gridboard ] || raspi-config nonint do_hostname gridboard || true

@@ -111,6 +111,10 @@ Every screen answers a tap with a sheet of detail in the same style (it closes a
 - Beside the clock: ◐ steps through the themes, ⚙ opens settings (so does a tap on the clock). Settings has what the
   display shows (take turns, or one screen all the time), theme, text size, turning the screen, wifi and accounts,
   and the place. "Large" text enlarges the labels and notes; the big figures and the board stay as they are.
+- Night dimming: from 22:30 to 06:30 the screen drops to a quarter brightness. A touch brings it to full for two
+  minutes. Settings has Off, Dim and Screen off; other hours or another level through Claude ("dim the screen from
+  ten at night", "screen off overnight"). On the Pi it turns the panel's own backlight down, so off is really dark;
+  on a laptop the page darkens itself. When the screen is off, the first touch only wakes it.
 - The Follow screen has its own "Stop following" button. Following always asks first: a tap on a departure or a
   steam train opens its details, with a Follow button.
 - Setup appears by itself only when wifi has been gone for about half a minute, and goes away when it comes back.
@@ -195,7 +199,7 @@ them in place and restarts the display. The way back is on the Pi itself (`pi/re
 - `sudo gridboard-restore` puts it back; the changed files are kept in a dated `/opt/gridboard-changed-…` folder
   (the newest three; `--list` shows them), so work in progress is never lost to a restore.
 - If the program will not start (five tries in two minutes), the display puts it back by itself.
-- On the display: ⚙, "Restore saved version".
+- On the display: ⚙, "Restore".
 - `sudo gridboard-restore --save` makes the running program the saved one, once a change is known to be good. The
   one it replaces is kept as `/opt/gridboard-original-before`.
 - Running `pi/install.sh` again over a display whose program has been changed keeps that version aside first.

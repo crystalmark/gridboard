@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { execFile } from 'node:child_process';
-import { VIEW_MAY_READ, VIEWS, PANELS, THEMES, DAYS, ORIENTATIONS, MAP_LAYERS, londonNow, resolveView } from '../public/shared.js';
+import { brightnessAt, VIEW_MAY_READ, VIEWS, PANELS, THEMES, DAYS, ORIENTATIONS, MAP_LAYERS, londonNow, resolveView } from '../public/shared.js';
 import { findStation, STATIONS } from './stations.js';
 import { gridSnapshot, frequency } from './sources.js';
 import { departures } from './trains.js';
@@ -187,6 +187,9 @@ export function createMcp({ store, device, access }) {
     { postcode: z.string().optional(), place_name: z.string().optional(), lat: z.number().optional(), lon: z.number().optional() },
     async ({ postcode, place_name, lat, lon }) => done(store.update({ ...(postcode ? { postcode } : {}), ...(place_name ? { place: { name: place_name, lat, lon } } : {}) }, 'location'), 'The location is updated.'));
 
+  tool('set_night', 'Night dimming: between two UK times (24-hour HH:MM; the hours may cross midnight) the screen is dimmed to a percentage of full brightness, 0 meaning the screen is off. A touch on the display brings it back to full for two minutes. on: false keeps it at full brightness all night. Only the values given are changed.',
+    { on: z.boolean().optional(), from: z.string().optional(), to: z.string().optional(), brightness: z.number().min(0).max(100).optional() },
+    async (v) => { const r = store.update({ night: Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined)) }, 'night dimming'); if (r.error) return fail(r.error); const n = store.get().config.night; return done(r, n.on ? `From ${n.from} to ${n.to} the screen is ${n.brightness === 0 ? 'off' : `dimmed to ${n.brightness}%`}.` : 'Night dimming is off: the screen stays at full brightness.'); });
   tool('undo', 'Reverse the most recent settings change (up to 20 steps back, one per call).', {}, async () => { const r = store.undo(); if (r.error) return fail(r.error); return text(/^deleted view/.test(r.undone || '') ? 'The settings are back to how they were before that view was deleted. The view itself comes back with restore_view.' : `Undone: ${r.undone || 'the last change'}.`); });
   tool('reset_to_defaults', 'Put every setting back to how the display arrived. Custom views are kept. Can be undone.', {}, async () => done(store.reset(), 'All settings are back to their defaults.'), { destructiveHint: true });
 
@@ -196,7 +199,8 @@ export function createMcp({ store, device, access }) {
     const due = resolveView(c);
     const view = !VIEWS.includes(due) ? due : showing.view || due; // a custom view due now is the one being worked on, even if the screen has not caught up
     const lines = [`Screen: ${showing.summary}`, `View due now: ${due} (UK time ${londonNow().hhmm}).`];
-    if (showing.on && showing.view !== due && due !== 'auto') lines.push(`The screen has not switched to "${due}" yet: it checks every ten seconds (or the owner has tapped another tab, which lasts two minutes). Preview again shortly.`);
+    if (showing.on && showing.view !== due && c.view !== 'auto') lines.push(`The screen has not switched to "${due}" yet: it checks every ten seconds (or the owner has tapped another tab, which lasts two minutes). Preview again shortly.`);
+    if (brightnessAt(c) < 100) lines.push(`Night dimming is in force (${c.night.from}–${c.night.to}): the screen is ${c.night.brightness === 0 ? 'off' : `at ${c.night.brightness}%`} unless someone has just touched it. A photograph is not darkened.`);
     try {
       if (view === 'steam') {
         const snap = steamSnapshot(c);

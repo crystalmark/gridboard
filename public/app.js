@@ -1,6 +1,6 @@
 // The display. Polls the Pi for settings every 10 s and redraws when they change; draws the grid and trains views
 // from /api/*; keeps the last good data on screen when the network drops.
-import { VIEW_MAY_READ, MAP_LAYERS, VIEWS, THEMES, resolveView, trainAt } from './shared.js';
+import { brightnessAt, VIEW_MAY_READ, MAP_LAYERS, VIEWS, THEMES, resolveView, trainAt } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,6 +28,7 @@ async function pollConfig() {
     if (build && j.build !== build) return location.reload(); // the display's software was updated
     build = j.build;
     showAsk(j.ask);
+    hasBacklight = !!j.backlight;
     if (j.version !== version) { config = j.config; customViews = j.customViews; const first = !version; version = j.version; applyConfig(); if (!first) { override = null; tick(); } getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}`).catch(() => {}); } // tell the display's program at once, so Claude's next look is current
   } catch { /* keep going on what we have */ }
 }
@@ -64,11 +65,29 @@ $('tabs').addEventListener('click', (e) => {
   override = { view: v, until: Date.now() + 10 * 60e3 }; tick();
 });
 
+// Night dimming --------------------------------------------------------------------------------------------------
+// Between the night hours the screen is dimmed: by its backlight where the display's program can set it (the Pi),
+// otherwise by a dark sheet over the page. A touch brings it up to full for two minutes; if it was very dark, that
+// touch does nothing else, so a button nobody could see is not pressed.
+let hasBacklight = false, awakeUntil = 0, toldAwake = 0;
+const levelNow = () => (!config || Date.now() < awakeUntil ? 100 : brightnessAt(config));
+function dim() { const l = levelNow(); document.documentElement.dataset.night = l < 100 ? 'on' : ''; $('dim').style.opacity = hasBacklight ? 0 : 1 - Math.max(l, 0) / 100; }
+addEventListener('pointerdown', (e) => {
+  if (!config || brightnessAt(config) >= 100) return;
+  const was = levelNow();
+  awakeUntil = Date.now() + 2 * 60e3; dim();
+  if (Date.now() - toldAwake > 30e3) { toldAwake = Date.now(); fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'wake' }) }).catch(() => {}); }
+  if (was <= 10) { e.stopPropagation(); e.preventDefault(); swallowClick = Date.now() + 700; }
+}, true);
+let swallowClick = 0;
+addEventListener('click', (e) => { if (Date.now() < swallowClick) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 // Which view, and the clock ------------------------------------------------------------------------------------------
 const clockFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
 function tick() {
   $('clock').textContent = clockFmt.format(new Date());
   if (!config) return;
+  dim();
   if (override && Date.now() > override.until) override = null;
   noteScreen();
   let view = override?.view || resolveView(config);
@@ -548,7 +567,7 @@ async function act(what) {
   let r; try { r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = null; }
   if (!r?.ok) { openSheet(`<h1>Not changed</h1><p>${esc(r?.message || 'Change on the display or via Claude.')}</p>`); return; }
   if (what.do === 'view') { closeSheet(); await pollConfig(); override = null; tick(); return; }
-  if (['theme', 'textSize', 'turn', 'place'].includes(what.do)) { const view = shown; await pollConfig(); if (what.do === 'place') loadGrid(); override = { view, until: Date.now() + 2 * 60e3 }; tick(); settingsSheet(); return; } // stay on the sheet to see the change
+  if (['theme', 'textSize', 'turn', 'place', 'night'].includes(what.do)) { const view = shown; await pollConfig(); if (what.do === 'place') loadGrid(); override = { view, until: Date.now() + 2 * 60e3 }; tick(); settingsSheet(); return; } // stay on the sheet to see the change
   closeSheet();
   // Following (or stopping) changes the view, and a new board station is shown on the Trains screen; everything else
   // is a change to the screen being looked at, which stays up.
@@ -567,11 +586,13 @@ function settingsSheet() {
       <div><p class="dim">Theme</p><div class="sheet-actions">${THEMES.map((t) => pick(cap(t), { do: 'theme', theme: t }, config.theme === t)).join('')}</div></div>
       <div><p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div></div>
       <div><p class="dim">Screen · ${TURNS[config.orientation] || 'Landscape'}</p><div class="sheet-actions">${actBtn('Turn ↻', { do: 'turn' })}<button id="open-setup">Wifi and accounts</button></div></div>
+      <div><p class="dim">Night · ${esc(config.night.from)}–${esc(config.night.to)}</p><div class="sheet-actions">${pick('Off', { do: 'night', mode: 'off' }, !config.night.on)}${pick('Dim', { do: 'night', mode: 'dim' }, config.night.on && config.night.brightness > 0)}${pick('Screen off', { do: 'night', mode: 'dark' }, config.night.on && config.night.brightness === 0)}</div></div>
       <div><p class="dim">Place · ${esc(config.place?.name || '–')} ${esc(config.postcode || '')}</p><div class="sheet-actions"><button id="set-place">Change</button></div></div>
+      <div><p class="dim">Help</p><div class="sheet-actions"><button id="set-help">What to ask Claude</button><button id="restore" ${canRestore ? '' : 'hidden'}>Restore</button></div></div>
     </div>
     <p class="dim">Claude extension</p><p id="set-claude" class="keyline">${claudeLine()}</p>
     <p class="dim">Computers allowed to log in</p><div id="set-computers" class="computers">${computersList()}</div>
-    <p class="dim">Help</p><div class="sheet-actions"><button id="set-help">What to ask Claude</button><button id="restore" ${canRestore ? '' : 'hidden'}>Restore saved version</button></div>`, 10 * 60_000); // long enough to copy the key across
+`, 10 * 60_000); // long enough to copy the key across
   $('set-help').addEventListener('click', () => {
     openSheet(`<h1>Changing this display</h1><p>Ask Claude on the Mac. This display must be switched on.</p>
       <ul class="asks">${['Show departures from Leeds', 'Light theme in the daytime', 'Tell me when a steam train is near', 'Add a screen of power cuts near me', 'What is the display showing?', 'Undo that'].map((t) => `<li>“${t}”</li>`).join('')}</ul>

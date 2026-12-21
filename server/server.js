@@ -16,10 +16,10 @@ import { openAccess } from './access.js';
 import { wifiStatus, wifiJoin } from './wifi.js';
 import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nationalSnapshot, onVstp, vstpStatus, useSchedules } from './national.js';
 import { followSnapshot } from './follow.js';
-import { keepScreenTurned, turnNow } from './screen.js';
+import { keepScreenTurned, turnNow, keepBrightness, dimNow, canDim } from './screen.js';
 import { startSchedule, scheduleStatus, addVstp, findSchedule } from './schedule.js';
 import { steamSnapshot, sampleCharters, liveCharters, approach } from './charters.js';
-import { ORIENTATIONS } from '../public/shared.js';
+import { ORIENTATIONS, brightnessAt } from '../public/shared.js';
 import { openSecrets, secret, saveSecrets } from './secrets.js';
 import { checkRailKey } from './trains.js';
 import { checkNetworkRail } from './national.js';
@@ -46,6 +46,10 @@ startNational(DATA);
 startSchedule(DATA);
 useSchedules(findSchedule);
 keepScreenTurned(() => store.get().config.orientation);
+// Night dimming: a touch on the dimmed screen brings it up to full for two minutes.
+let awakeUntil = 0;
+const brightness = () => (Date.now() < awakeUntil ? 100 : brightnessAt(store.get().config));
+keepBrightness(brightness);
 // Setup has been gone through (or skipped) once: the display no longer opens on it.
 const SETUP_FILE = path.join(DATA, 'setup.json');
 const SITES = { rail: 'https://raildata.org.uk', nr: 'https://publicdatafeeds.networkrail.co.uk' };
@@ -208,6 +212,8 @@ const server = http.createServer(async (req, res) => {
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }
       if (b.do === 'mapLayer') { patch = { mapLayer: String(b.layer) }; why = 'map layer'; }
       if (b.do === 'theme') { patch = { theme: String(b.theme) }; why = 'theme'; }
+      if (b.do === 'wake') { awakeUntil = Date.now() + 2 * 60e3; dimNow(100); return json(res, 200, { ok: true }); }
+      if (b.do === 'night') { patch = { night: b.mode === 'off' ? { on: false } : { on: true, brightness: b.mode === 'dark' ? 0 : (s.config.night.brightness > 0 && s.config.night.brightness < 100 ? s.config.night.brightness : 25) } }; why = `night ${b.mode}`; }
       if (b.do === 'textSize') { patch = { textSize: String(b.size) }; why = 'text size'; }
       if (b.do === 'turn') { patch = { orientation: ORIENTATIONS[(ORIENTATIONS.indexOf(s.config.orientation) + 1) % ORIENTATIONS.length] }; why = 'screen turned'; }
       if (b.do === 'view') { patch = { view: String(b.view) }; why = `view ${b.view}`; }
@@ -215,6 +221,7 @@ const server = http.createServer(async (req, res) => {
       if (!patch) return json(res, 200, { ok: false, message: 'That station is not one the display knows.' });
       const r = store.update(patch, why);
       if (!r.error && b.do === 'turn') turnNow(store.get().config.orientation);
+      if (!r.error && b.do === 'night') dimNow(brightness());
       return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true });
     }
     if (p === '/api/follow/zoom' && req.method === 'POST') {
@@ -228,7 +235,7 @@ const server = http.createServer(async (req, res) => {
     const s = store.get();
     if (p === '/api/config') {
       if (url.searchParams.has('seen') && fromScreen(req)) Object.assign(seen, { at: Date.now(), version: Number(url.searchParams.get('seen')), view: url.searchParams.get('view') });
-      return json(res, 200, { build: BUILD, version: s.version, config: s.config, customViews: store.listCustom(), ask: fromScreen(req) ? access.ask() : null });
+      return json(res, 200, { build: BUILD, version: s.version, config: s.config, customViews: store.listCustom(), ask: fromScreen(req) ? access.ask() : null, backlight: canDim() });
     }
     if (p === '/api/grid') return json(res, 200, await gridSnapshot(s.config));
     if (p === '/api/freq') return json(res, 200, await frequency());

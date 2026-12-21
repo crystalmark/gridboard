@@ -423,3 +423,22 @@ test('live trains: activations are dropped a day after their day ends', async ()
   applyTrust(state, { header: { msg_type: '0003' }, body: { train_id: 'OLD', loc_stanox: '1' } }); // activated yesterday, still running
   assert.equal(state.trains.get('OLD').uid, 'C99999');
 });
+test('night dimming: inside its hours (across midnight, UK time) the screen is dimmed; the backlight is set to match', async () => {
+  const { brightnessAt } = await import('../public/shared.js');
+  const c = { ...DEFAULT_CONFIG, night: { on: true, from: '22:30', to: '06:30', brightness: 25 } };
+  assert.equal(brightnessAt(c, at('2026-12-21T23:00:00Z')), 25); assert.equal(brightnessAt(c, at('2026-12-21T03:00:00Z')), 25);
+  assert.equal(brightnessAt(c, at('2026-12-21T06:30:00Z')), 100); assert.equal(brightnessAt(c, at('2026-12-21T12:00:00Z')), 100);
+  assert.equal(brightnessAt(c, at('2026-07-01T21:45:00Z')), 25); // 22:45 in summer time
+  assert.equal(brightnessAt({ ...c, night: { ...c.night, on: false } }, at('2026-12-21T23:00:00Z')), 100);
+  assert.deepEqual(mergeConfig(c, { night: { brightness: 0 } }, []).config.night, { on: true, from: '22:30', to: '06:30', brightness: 0 });
+  assert.match(mergeConfig(c, { night: { from: '25:00' } }, []).error, /HH:MM/); assert.match(mergeConfig(c, { night: { brightness: 140 } }, []).error, /percentage/);
+  // A pretend panel: 31 steps of brightness, as the Touch Display 2 has.
+  const { mkdirSync, writeFileSync, readFileSync } = await import('node:fs');
+  const root = mkdtempSync(path.join(tmpdir(), 'gridboard-bl-')); mkdirSync(path.join(root, 'panel'));
+  writeFileSync(path.join(root, 'panel', 'max_brightness'), '31\n'); writeFileSync(path.join(root, 'panel', 'brightness'), '31\n');
+  process.env.GRIDBOARD_BACKLIGHT = root;
+  const { dimNow, canDim } = await import('../server/screen.js');
+  const read = () => readFileSync(path.join(root, 'panel', 'brightness'), 'utf8');
+  assert.equal(canDim(), true);
+  dimNow(25); assert.equal(read(), '8'); dimNow(1); assert.equal(read(), '1'); dimNow(0); assert.equal(read(), '0'); dimNow(100); assert.equal(read(), '31');
+});

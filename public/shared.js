@@ -29,6 +29,7 @@ export const DEFAULT_CONFIG = {
   textSize: 'normal',              // 'normal' | 'large'
   postcode: 'YO1',                 // outward postcode for the regional carbon figure
   place: { name: 'York', lat: 53.959, lon: -1.082 }, // for the weather line
+  night: { on: true, from: '22:30', to: '06:30', brightness: 25 }, // dimmed between these UK times: percent of full, 0 = screen off
   message: '',                     // a line of text along the bottom of the screen
 };
 
@@ -121,6 +122,13 @@ export function mergeConfig(current, patch, customViews = []) {
       case 'place':
         if (!v || typeof v.name !== 'string' || !(Math.abs(v.lat) <= 90) || !(Math.abs(v.lon) <= 180)) return bad('place needs name, lat and lon.');
         c.place = { name: v.name.trim().slice(0, 40), lat: +v.lat, lon: +v.lon }; break;
+      case 'night': {
+        const n = { ...c.night, ...v };
+        if (!HHMM.test(n.from) || !HHMM.test(n.to)) return bad('Night needs "from" and "to" as 24-hour HH:MM, e.g. 22:30.');
+        if (n.from === n.to) return bad('Night cannot start and end at the same time.');
+        if (!Number.isFinite(n.brightness) || n.brightness < 0 || n.brightness > 100) return bad('Night brightness is a percentage, 0 (screen off) to 100.');
+        c.night = { on: n.on !== false, from: n.from, to: n.to, brightness: Math.round(n.brightness) }; break;
+      }
       case 'message':
         if (typeof v !== 'string' || v.length > 140) return bad('message must be text of at most 140 characters.');
         c.message = v; break;
@@ -135,6 +143,14 @@ const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekda
 export function londonNow(date = new Date()) {
   const p = Object.fromEntries(fmt.formatToParts(date).map((x) => [x.type, x.value]));
   return { day: p.weekday.toLowerCase().slice(0, 3), hhmm: `${p.hour}:${p.minute}` };
+}
+
+// How bright the screen should be at `date`, as a percentage: the night setting inside its hours (which may cross
+// midnight), otherwise full.
+export function brightnessAt(config, date = new Date()) {
+  const n = config.night; if (!n || n.on === false) return 100;
+  const { hhmm } = londonNow(date), inside = n.from <= n.to ? hhmm >= n.from && hhmm < n.to : hhmm >= n.from || hhmm < n.to;
+  return inside ? n.brightness : 100;
 }
 
 // Which view should be on screen at `date`? A schedule rule whose window covers the time wins (windows may cross
