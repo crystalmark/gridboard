@@ -138,10 +138,40 @@ output comes from units the station list does not place; newer large sites are a
 
 ## Claude Desktop on the owner's computer
 
-    npx @anthropic-ai/mcpb pack extension dist/gridboard.mcpb
+The display hands over its own extension, so nothing has to be copied to the computer:
 
-Open `gridboard.mcpb` on their computer (Claude Desktop → Settings → Extensions), and enter the display key.
-The computer must be on the same wifi as the display.
+1. On the computer, on the same wifi, open `http://gridboard.local:3002/extension` in a browser. `gridboard.mcpb`
+   downloads.
+2. Open the file. Claude Desktop offers to install it (or: Settings → Extensions).
+3. Enter the display key.
+
+Both the address and the key are on the display: tap the clock, "Claude extension". The file is packed by the
+display from `extension/` each time it is asked for, and holds no key or other secret.
+
+### Changing the display's own program: "Allow this computer"
+
+Settings and custom views need nothing more than the extension. Changing the program itself (a new background feed,
+a fix to a built-in view) needs a login to the Pi, and that is given by a tap, not a password:
+
+1. On the computer, in Claude Desktop's Code tab, ask Claude to "set up access to the display".
+2. Claude sends that computer's public SSH key through the extension (`allow_computer`). A public key is not a secret.
+3. The display asks "Allow Dad's Mac to log in?". Tap Allow (it stops asking after five minutes).
+4. Claude can now `ssh <user>@gridboard.local`. The program is in `/opt/gridboard`.
+
+Allowed computers are listed on the display (tap the clock), each with Remove. Only a finger on the display can
+allow or remove one. `pi/install.sh` switches password login off once a key is in place; until then it says so.
+A computer allowed in has full control of the Pi.
+
+**No repository, no build.** The program is plain files in `/opt/gridboard`; Claude on the owner's computer edits
+them in place and restarts the display. The way back is on the Pi itself (`pi/restore.sh`):
+
+- The display keeps its last saved program beside the running one (`/opt/gridboard-original`).
+- `sudo gridboard-restore` puts it back; the changed files are kept in `/opt/gridboard-changed`.
+- If the program will not start (five tries in two minutes), the display puts it back by itself.
+- On the display: tap the clock, "Restore saved version".
+- `sudo gridboard-restore --save` makes the running program the saved one, once a change is known to be good.
+
+Settings, custom views and keys are never touched by a restore. Still keep an image of the finished card.
 
 ## Railway lines on the maps
 

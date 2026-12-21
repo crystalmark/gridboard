@@ -16,7 +16,7 @@
   },
   "user_config": {
     "address": { "type": "string", "title": "Display address", "description": "The display's name or number on your home network. Leave as it is unless told otherwise.", "default": "gridboard.local", "required": true },
-    "key": { "type": "string", "title": "Display key", "description": "The key on the card that came with the display.", "sensitive": true, "required": true }
+    "key": { "type": "string", "title": "Display key", "description": "The key on the card that came with the display. It is also on the display: tap the clock.", "sensitive": true, "required": true }
   },
   "compatibility": { "runtimes": { "node": ">=18.0.0" } }
 }

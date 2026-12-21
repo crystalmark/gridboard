@@ -18,7 +18,8 @@ const INSTRUCTIONS = `This is a small desk display (7-inch touch screen on a Ras
 Its owner changes it by asking you. Use the set_* tools for settings; every change shows on the screen within about ten seconds and can be reversed with undo.
 After a change, call preview to check what the screen shows and tell the owner in plain words what changed.
 For something the built-in views cannot do, write a custom view: read view_guide first, save it with save_view, show it with set_view, and look at it with preview. Custom views cannot damage the built-in ones; if one looks wrong, fix it, restore_view or delete_view.
-Times in schedules are UK local time, 24-hour.`;
+Times in schedules are UK local time, 24-hour.
+Almost everything the owner asks for is a setting or a custom view. Only changing the display's own program (a new background feed, a fix to a built-in view, an update) needs a login to the display itself: see allow_computer. Do not reach for that when a custom view would do.`;
 
 export const VIEW_GUIDE = `# Writing a custom view
 
@@ -57,7 +58,7 @@ const screenshot = () => new Promise((resolve) => {
   execFile('grim', ['-t', 'jpeg', '-q', '70', '-'], { env, encoding: 'buffer', maxBuffer: 8e6, timeout: 8000 }, (err, out) => resolve(err || !out?.length ? null : out));
 });
 
-export function createMcp({ store, device }) {
+export function createMcp({ store, device, access }) {
   const server = new McpServer({ name: 'gridboard', version: '0.1.0' }, { instructions: INSTRUCTIONS });
   const viewNames = () => ['auto', ...VIEWS, ...store.listCustom()];
   const done = (r, say) => (r.error ? fail(r.error) : text(`${say} It will show on the screen within about ten seconds. (Say "undo" to reverse it.)`));
@@ -67,6 +68,21 @@ export function createMcp({ store, device }) {
     const s = store.get();
     return text({ settings: s.config, views: viewNames(), customViews: store.customInfo(), lastChange: { at: s.updatedAt, what: s.what || null }, canUndo: s.history.length > 0, screen: device.status(s.version), ukTimeNow: londonNow().hhmm });
   }, { readOnlyHint: true });
+
+  if (access) {
+    tool('allow_computer', `Ask the display to let this computer log in to it over SSH, which is only needed to change the display's own program (not for settings or custom views). Send this computer's PUBLIC key: the single line in ~/.ssh/id_ed25519.pub (if there is none, make one with: ssh-keygen -t ed25519). NEVER send a private key, and never ask the owner for a password: none is needed. The display then asks on its own screen, naming the computer; tell the owner to look at the display and tap Allow, within five minutes, then call computer_access to see the answer. Nothing can be allowed without that tap. You need a shell on this computer to read the key and to use the login afterwards (the Code tab in Claude Desktop, or Claude Code); if you have none, say so instead of calling this.`,
+      { computer_name: z.string().describe('What the owner calls this computer, e.g. "Dad\'s Mac". Shown on the display.'), public_key: z.string().describe('The one line from the .pub file.') },
+      async ({ computer_name, public_key }) => {
+        const r = access.request({ name: computer_name, key: public_key });
+        if (r.error) return fail(r.error);
+        if (r.already) return text(`This computer is already allowed. Log in with: ssh ${r.user}@${r.address}`);
+        return text(`The display is now asking "Allow ${r.name} to log in?" on its screen (it can take ten seconds to appear). Ask the owner to tap Allow on the display within ${r.minutes} minutes, then call computer_access. Key fingerprint, should they want to compare: ${r.fingerprint}`);
+      });
+    tool('computer_access', 'Whether the display is waiting for the owner to answer allow_computer, what they last answered, which computers are allowed to log in, and how to log in. Removing a computer is done on the display itself (tap the clock).', {}, async () => {
+      const s = access.status();
+      return text({ ...s, login: `ssh ${s.login.user}@${s.login.address}`, onceIn: 'The program is plain files in /opt/gridboard: edit them in place over SSH (no build step, no repository; do not introduce either, and do not ask the owner to use git or GitHub). Its settings and custom views are in /var/lib/gridboard. After a change: sudo systemctl restart gridboard, then check with preview. THE WAY BACK: the display keeps its last saved program. If a change goes wrong run: sudo gridboard-restore (the changed files are kept in /opt/gridboard-changed); the display also does this by itself if the program will not start, and the owner can tap the clock, then Restore. Once the owner is happy with a change, run: sudo gridboard-restore --save, so that it becomes the saved program. Never change /etc/gridboard/env or read the files of secrets.' });
+    }, { readOnlyHint: true });
+  }
 
   tool('set_view', 'Choose what the screen shows when no schedule rule applies: "grid", "power" (the power station map), "trains", "steam", a custom view by name, or "auto" to take turns. With "auto", rotate_seconds sets how long each stays up and rotate_views which views take turns.',
     { view: z.string(), rotate_seconds: z.number().optional(), rotate_views: z.array(z.string()).optional() },

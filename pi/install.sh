@@ -17,6 +17,13 @@ mkdir -p /opt/gridboard /var/lib/gridboard /etc/gridboard
 tar -C "$SRC" --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -cf - . | tar -C /opt/gridboard -xf -
 (cd /opt/gridboard && npm ci --omit=dev --no-audit --no-fund)
 chown -R "$RUN_AS": /var/lib/gridboard
+# The way back (pi/restore.sh): a copy of the program as installed is kept beside it. The running copy belongs to the
+# login user, so a computer the owner has allowed in can change it without sudo; the display's own program cannot
+# (ProtectSystem in its service).
+chown -R "$RUN_AS": /opt/gridboard
+rm -rf /opt/gridboard-original.new && cp -a /opt/gridboard /opt/gridboard-original.new && rm -rf /opt/gridboard-original && mv /opt/gridboard-original.new /opt/gridboard-original
+install -m 755 "$SRC/pi/restore.sh" /usr/local/sbin/gridboard-restore
+cp "$SRC/pi/gridboard-restore.service" "$SRC/pi/gridboard-restore.path" /etc/systemd/system/
 
 if [ ! -f /etc/gridboard/env ]; then
   # The key Claude needs: three short words' worth of letters, easy to read off a card and type.
@@ -25,9 +32,20 @@ if [ ! -f /etc/gridboard/env ]; then
 fi
 chown root:"$RUN_AS" /etc/gridboard/env; chmod 640 /etc/gridboard/env
 
-sed "s/__USER__/$RUN_AS/; s/__UID__/$RUN_UID/" "$SRC/pi/gridboard.service" > /etc/systemd/system/gridboard.service
+# "Allow this computer": the owner's computer is let in over SSH by a tap on the display, never by a password.
+install -d -m 700 -o "$RUN_AS" -g "$(id -gn "$RUN_AS")" "$HOME_DIR/.ssh"
+systemctl enable --now ssh 2>/dev/null || true
+if grep -qsE '^(ssh-|ecdsa-|sk-)' "$HOME_DIR/.ssh/authorized_keys"; then
+  # Someone can already get in with a key, so logging in with a password is switched off.
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/gridboard.conf
+  systemctl reload ssh 2>/dev/null || true
+else
+  SSH_NOTE="Password login over SSH is still ON: no computer has a key here yet. Allow one (ask Claude on it, then tap Allow on the display) and run this script again to switch passwords off."
+fi
+sed "s/__USER__/$RUN_AS/; s/__UID__/$RUN_UID/; s|__HOME__|$HOME_DIR|" "$SRC/pi/gridboard.service" > /etc/systemd/system/gridboard.service
 systemctl daemon-reload
 systemctl enable gridboard
+systemctl enable --now gridboard-restore.path
 systemctl restart gridboard
 
 # Let the display's own server join wifi networks (the setup screen), and nothing else on the system.
@@ -59,6 +77,7 @@ grep -qs 'fsck.repair=yes' "$CMDLINE" || echo "NOTE: $CMDLINE does not have fsck
 
 echo
 echo "Installed. Reboot to start the display:  sudo reboot"
+[ -z "${SSH_NOTE:-}" ] || echo "$SSH_NOTE"
 echo "For the card that goes with the display:"
 echo "  Display address: gridboard.local"
 echo "  Display key:     $(grep '^GRIDBOARD_KEY=' /etc/gridboard/env | cut -d= -f2)"

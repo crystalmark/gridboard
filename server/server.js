@@ -11,6 +11,8 @@ import { powerSnapshot, plantDetail, REGIONS } from './power.js';
 import { departures } from './trains.js';
 import { findStation } from './stations.js';
 import { handleMcp } from './mcp.js';
+import { extensionFile } from './zip.js';
+import { openAccess } from './access.js';
 import { wifiStatus, wifiJoin } from './wifi.js';
 import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nationalSnapshot, onVstp, vstpStatus, useSchedules } from './national.js';
 import { followSnapshot } from './follow.js';
@@ -84,6 +86,14 @@ const CUSTOM_CSP = "sandbox allow-scripts; default-src 'unsafe-inline' data: blo
 const BRIDGE = String.raw`<script>(()=>{if(parent===window)return;const w=new Map();let n=0;addEventListener('message',e=>{const m=e.data;if(!m||!m.gridboardReply)return;const r=w.get(m.id);if(!r)return;w.delete(m.id);m.error?r.reject(new TypeError(m.error)):r.resolve(new Response(m.body,{status:m.status,headers:{'content-type':'application/json'}}))});const f=window.fetch.bind(window);window.fetch=(u,o)=>{const s=String(u&&u.url||u);const m=s.match(/^(?:https?:\/\/[^\/]+)?(\/api\/[^#]*)/);if(!m||(m[0]!==m[1]&&!s.startsWith(location.origin)))return f(u,o);return new Promise((resolve,reject)=>{const id=++n;w.set(id,{resolve,reject});parent.postMessage({gridboardFetch:m[1],id},'*');setTimeout(()=>{if(w.delete(id))reject(new TypeError('The display did not answer'))},20000)})}})()</script>`;
 const withBridge = (html) => { const m = html.match(/<head[^>]*>/i) || html.match(/<html[^>]*>/i) || html.match(/<!doctype[^>]*>/i); const at = m ? m.index + m[0].length : 0; return html.slice(0, at) + BRIDGE + html.slice(at); };
 
+const ownAddress = () => `${os.hostname().replace(/\.local$/, '')}.local`;
+// Computers allowed in over SSH. On the Pi this is the login user's own authorized_keys; anywhere else (a developer's
+// machine) it is a file of the display's own, so trying the flow never lets anything into that machine.
+const access = openAccess(process.env.GRIDBOARD_AUTHORIZED_KEYS || (process.platform === 'linux' ? path.join(os.homedir(), '.ssh', 'authorized_keys') : path.join(DATA, 'authorized_keys')),
+  { user: os.userInfo().username, address: ownAddress() });
+// The way back (pi/restore.sh): only on a Pi that was installed with a saved copy of the program beside it.
+const canRestore = () => existsSync(`${path.resolve(ROOT)}-original`);
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
@@ -93,7 +103,12 @@ const server = http.createServer(async (req, res) => {
       if (MCP_KEY ? !sameKey(key, MCP_KEY) : !isLoopback(req)) return json(res, 404, { error: 'not found' });
       if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); return res.end(); }
       let body; try { body = JSON.parse(await readBody(req)); } catch { return json(res, 400, { error: 'The body must be JSON.' }); }
-      return await handleMcp(req, res, body, { store, device });
+      return await handleMcp(req, res, body, { store, device, access });
+    }
+    if (p === '/extension' || p === '/gridboard.mcpb') { // the Claude Desktop extension, for the owner's computer
+      const file = extensionFile(fileURLToPath(new URL('../extension', import.meta.url)), ownAddress());
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="gridboard.mcpb"', 'content-length': file.length, 'cache-control': 'no-store' });
+      return res.end(req.method === 'HEAD' ? undefined : file);
     }
     if (p.startsWith('/api/wifi') || p.startsWith('/api/setup')) {
       // Setup belongs to whoever is at the screen: never to another machine on the network.
@@ -104,7 +119,8 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/wifi/join' && req.method === 'POST') { const b = await post(); return b ? json(res, 200, await wifiJoin({ ssid: b.ssid, password: b.password, demo })) : json(res, 400, { ok: false, message: 'Bad request.' }); }
       if (p === '/api/setup' && req.method === 'GET') return json(res, 200, {
         done: existsSync(SETUP_FILE) && !demo, departures: !!secret('RAIL_API_KEY'), map: !!(secret('NR_FEED_USER') && secret('NR_FEED_PASS')),
-        claude: { address: `${os.hostname().replace(/\.local$/, '')}.local`, key: MCP_KEY || null },
+        claude: { address: ownAddress(), port: PORT, key: MCP_KEY || null },
+        computers: access.list(), canRestore: canRestore(),
       });
       if (p === '/api/setup/qr' && req.method === 'GET') {
         const site = SITES[url.searchParams.get('site')]; if (!site) return json(res, 404, { error: 'not found' });
@@ -145,6 +161,9 @@ const server = http.createServer(async (req, res) => {
       if (!isLoopback(req)) return json(res, 404, { error: 'not found' });
       let b; try { b = JSON.parse(await readBody(req, 400)); } catch { b = {}; }
       const st = (q) => { const f = findStation(q).station; return f && /^[A-Z]{3}$/.test(f.crs) ? { crs: f.crs, name: f.name } : null; };
+      if (b.do === 'restore') { if (!canRestore()) return json(res, 200, { ok: false, message: 'No saved program here' }); writeFileSync(path.join(DATA, 'restore-request'), ''); return json(res, 200, { ok: true }); }
+      if (b.do === 'access') return json(res, 200, access.answer(String(b.id || ''), b.allow === true));
+      if (b.do === 'accessRemove') return json(res, 200, access.remove(String(b.fingerprint || '')));
       let patch = null, why = ''; const s = store.get();
       if (b.do === 'station') { const x = st(b.name); if (x) { patch = { station: x, destination: null }; why = `station ${x.name}`; } }
       if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow' }; why = `follow ${from.name} to ${to.name}`; } }
@@ -172,7 +191,7 @@ const server = http.createServer(async (req, res) => {
     const s = store.get();
     if (p === '/api/config') {
       if (url.searchParams.has('seen') && isLoopback(req)) Object.assign(seen, { at: Date.now(), version: Number(url.searchParams.get('seen')), view: url.searchParams.get('view') });
-      return json(res, 200, { build: BUILD, version: s.version, config: s.config, customViews: store.listCustom() });
+      return json(res, 200, { build: BUILD, version: s.version, config: s.config, customViews: store.listCustom(), ask: access.ask() });
     }
     if (p === '/api/grid') return json(res, 200, await gridSnapshot(s.config));
     if (p === '/api/freq') return json(res, 200, await frequency());

@@ -1,0 +1,10 @@
+# The display's settings sheet asks for the saved program by leaving this file; the display's own program has no
+# rights to do the work itself.
+[Unit]
+Description=Gridboard: watch for a request to put the saved program back
+
+[Path]
+PathExists=/var/lib/gridboard/restore-request
+
+[Install]
+WantedBy=multi-user.target

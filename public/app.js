@@ -27,9 +27,23 @@ async function pollConfig() {
     const j = await track('config', getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}`));
     if (build && j.build !== build) return location.reload(); // the display's software was updated
     build = j.build;
+    showAsk(j.ask);
     if (j.version !== version) { config = j.config; customViews = j.customViews; const first = !version; version = j.version; applyConfig(); if (!first) override = null; }
   } catch { /* keep going on what we have */ }
 }
+// "Allow this computer": Claude on the owner's computer has asked to be let in over SSH. Only a tap here answers it.
+let asking = null;
+function showAsk(a) {
+  asking = a || null; $('ask').hidden = !asking;
+  if (asking) { $('ask-title').textContent = `Allow ${asking.name} to log in?`; $('ask-print').textContent = asking.fingerprint; }
+}
+const answerAsk = async (allow) => {
+  const a = asking; showAsk(null); if (!a) return;
+  try { await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'access', id: a.id, allow }) }); } catch { /* it will ask again */ }
+  pollConfig();
+};
+$('ask-yes').addEventListener('click', () => answerAsk(true));
+$('ask-no').addEventListener('click', () => answerAsk(false));
 function applyConfig() {
   const root = document.documentElement;
   root.dataset.theme = config.theme; root.dataset.size = config.textSize;
@@ -531,12 +545,26 @@ function settingsSheet() {
     <p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div>
     <p class="dim">Screen · ${TURNS[config.orientation] || 'Landscape'}</p><div class="sheet-actions">${actBtn('Turn ↻', { do: 'turn' })}<button id="open-setup">Wifi and accounts</button></div>
     <p class="dim">Place · ${esc(config.place?.name || '–')} ${esc(config.postcode || '')}</p><div class="sheet-actions"><button id="set-place">Change</button></div>
-    <p class="dim">Claude extension</p><p id="set-claude" class="keyline">${claudeLine()}</p>`);
+    <p class="dim">Claude extension</p><p id="set-claude" class="keyline">${claudeLine()}</p>
+    <p class="dim">Computers allowed to log in</p><div id="set-computers" class="computers">${computersList()}</div>
+    <div id="set-restore" ${canRestore ? '' : 'hidden'}><p class="dim">Software</p><div class="sheet-actions"><button id="restore">Restore saved version</button></div></div>`);
+  $('restore').addEventListener('click', () => {
+    openSheet(`<h1>Restore saved version?</h1><p>Puts the display's last saved software back and restarts it</p><p class="dim">Settings and custom views are kept · changed software is kept aside</p>
+      <div class="sheet-actions"><button id="restore-yes" class="main">Restore</button><button id="restore-no">Cancel</button></div>`);
+    $('restore-no').addEventListener('click', closeSheet);
+    $('restore-yes').addEventListener('click', async () => { try { await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'restore' }) }); } catch { /* still here */ } openSheet('<h1>Restoring…</h1><p class="dim">Back in about a minute</p>'); });
+  });
   // The address and key Claude Desktop asks for. Only the display's own screen is told them.
-  getJson('api/setup').then((j) => { claudeInfo = j.claude || null; const el = $('set-claude'); if (el) el.innerHTML = claudeLine(); }, () => {});
+  getJson('api/setup').then((j) => { claudeInfo = j.claude || null; computers = j.computers || []; canRestore = !!j.canRestore; if ($('set-restore')) $('set-restore').hidden = !canRestore; const el = $('set-claude'); if (el) el.innerHTML = claudeLine(); const c = $('set-computers'); if (c) c.innerHTML = computersList(); }, () => {});
 }
-let claudeInfo = null;
-const claudeLine = () => (!claudeInfo ? '…' : claudeInfo.key ? `Address <code>${esc(claudeInfo.address)}</code> · Key <code>${esc(claudeInfo.key)}</code>` : 'No key set on this machine');
+let claudeInfo = null, computers = null, canRestore = false;
+const computersList = () => (!computers ? '…' : !computers.length ? 'None' : computers.map((c) => `<div><span>${esc(c.name)}</span><button data-forget="${esc(c.fingerprint)}">Remove</button></div>`).join(''));
+$('sheet-body').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-forget]'); if (!b) return;
+  try { await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'accessRemove', fingerprint: b.dataset.forget }) }); } catch { return; }
+  settingsSheet();
+});
+const claudeLine = () => (!claudeInfo ? '…' : `Get it: <code>${esc(claudeInfo.address)}:${esc(claudeInfo.port)}/extension</code><br>${claudeInfo.key ? `Key <code>${esc(claudeInfo.key)}</code>` : 'No key set on this machine'}`);
 // The two quick buttons beside the clock: next theme, and a quarter turn of the screen.
 async function quick(what) {
   const view = shown; try { await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) }); } catch { return; }

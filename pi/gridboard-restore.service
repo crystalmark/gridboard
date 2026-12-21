@@ -1,0 +1,8 @@
+# Puts the display's last saved program back (pi/restore.sh). Started when the program will not start, and when
+# "Restore" is tapped on the display.
+[Unit]
+Description=Gridboard: put the saved program back
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gridboard-restore

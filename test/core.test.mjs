@@ -285,3 +285,39 @@ test('carbon estimate: output times NESO factors over everything generated and i
   assert.equal(srcX.estimateCarbon(rows, 1000, 3000), Math.round((10000 * 394 + 2000 * 53) / 30000)); // the export is left out
   assert.equal(srcX.estimateCarbon([]), null);
 });
+
+import * as zipX from '../server/zip.js';
+import * as cpX from 'node:child_process';
+test('extension download: a zip that unpacks, with this display as the default address', () => {
+  const dir = fsx.mkdtempSync(nodePath.join(osx.tmpdir(), 'gb-ext-'));
+  const file = nodePath.join(dir, 'gridboard.mcpb');
+  fsx.writeFileSync(file, zipX.extensionFile(new URL('../extension', import.meta.url).pathname, 'desk.local'));
+  cpX.execFileSync('unzip', ['-q', file, '-d', nodePath.join(dir, 'out')]); // unzip checks every file's checksum
+  assert.equal(JSON.parse(fsx.readFileSync(nodePath.join(dir, 'out/manifest.json'))).user_config.address.default, 'desk.local');
+  assert.deepEqual(fsx.readFileSync(nodePath.join(dir, 'out/server/index.js')), fsx.readFileSync(new URL('../extension/server/index.js', import.meta.url)));
+});
+
+import * as accessX from '../server/access.js';
+test('allow this computer: asked, allowed by the screen, listed, removed; private and damaged keys refused', () => {
+  const dir = fsx.mkdtempSync(nodePath.join(osx.tmpdir(), 'gb-acc-'));
+  const file = nodePath.join(dir, '.ssh', 'authorized_keys'), pub = nodePath.join(dir, 'k');
+  cpX.execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'someone@mac', '-f', pub]);
+  const key = fsx.readFileSync(pub + '.pub', 'utf8');
+  const a = accessX.openAccess(file, { user: 'pi', address: 'gridboard.local' });
+  assert.match(a.request({ name: 'x', key: fsx.readFileSync(pub, 'utf8') }).error, /PRIVATE/);
+  assert.ok(a.request({ name: 'x', key: 'ssh-ed25519 AAAAnotakey' }).error);
+  assert.ok(a.request({ name: 'x', key: key.trim() + '\nssh-ed25519 AAAA evil' }).error); // one line only
+  assert.equal(a.ask(), null);
+  const r = a.request({ name: "Dad's Mac <b>", key });
+  assert.equal(r.asked, true); assert.equal(r.name, "Dad's Mac b");
+  assert.equal(cpX.execFileSync('ssh-keygen', ['-lf', pub + '.pub'], { encoding: 'utf8' }).split(' ')[1], r.fingerprint);
+  assert.equal(a.answer('wrong', true).ok, false); assert.deepEqual(a.list(), []); // nothing without the right tap
+  assert.equal(a.answer(a.ask().id, true).ok, true);
+  assert.deepEqual(a.list().map((c) => c.name), ["Dad's Mac b"]);
+  assert.equal(fsx.statSync(file).mode & 0o777, 0o600);
+  assert.equal(cpX.execFileSync('ssh-keygen', ['-lf', file], { encoding: 'utf8' }).split(' ')[1], r.fingerprint); // OpenSSH reads it
+  assert.equal(a.request({ name: 'again', key }).already, true);
+  a.remove(r.fingerprint); assert.deepEqual(a.list(), []);
+  a.request({ name: 'No', key }); a.answer(a.ask().id, false);
+  assert.deepEqual(a.list(), []); assert.equal(a.status().lastAnswer.result, 'declined');
+});
