@@ -5,8 +5,16 @@ export const CARBON = 'https://api.carbonintensity.org.uk';
 const UA = { 'user-agent': 'gridboard/0.1 (desk display)', accept: 'application/json' };
 
 const cache = new Map();
+// Keys that carry a date, a half-hour or a place are asked for once and never again: anything not asked for in a
+// good while is dropped, so the cache stays the size of what the screen is using however long the display runs.
+export function sweep(now = Date.now()) {
+  for (const [k, h] of cache) if (!h.pending && now - (h.usedAt || 0) > Math.max(30 * 60_000, 3 * (h.ttl || 0))) cache.delete(k);
+  return cache.size;
+}
 export async function cached(key, ttlMs, fn) {
   const hit = cache.get(key) || {};
+  hit.ttl = ttlMs; hit.usedAt = Date.now();
+  if (!cache.has(key)) sweep();
   if (hit.at && Date.now() - hit.at < ttlMs) return hit;
   if (hit.retryAt > Date.now()) return hit; // a source that just failed is left alone for a moment
   if (!hit.pending) {

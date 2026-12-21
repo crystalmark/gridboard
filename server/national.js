@@ -101,7 +101,7 @@ export function applyTrust(state, msg, now = Date.now()) {
   if (b.train_terminated === 'true') { state.trains.delete(id); return; }
   const g = state.stanox.get(b.loc_stanox), prev = state.trains.get(id);
   if (!g && !prev) return; // reported somewhere that is not a station, and not yet seen at one
-  const mins = Number(b.timetable_variation) || 0, headcode = id.slice(2, 6), uid = state.uids?.get(id) || prev?.uid || null;
+  const mins = Number(b.timetable_variation) || 0, headcode = id.slice(2, 6), uid = state.uids?.get(id) || state.uidsBefore?.get(id) || prev?.uid || null;
   // Its timetable, found once at the first station report that fits one. Each station report then says where along
   // it the train is (anchor): from there the dot runs on at timetable pace until the next report corrects it.
   const due = now - (b.variation_status === 'LATE' ? mins : b.variation_status === 'EARLY' ? -mins : 0) * 60e3;
@@ -161,13 +161,17 @@ function connect(user, pass, gen = live.gen) {
   let buf = Buffer.alloc(0), vstpAskedAt = 0;
   const frame = (cmd, headers) => sock.write(`${cmd}\n${Object.entries(headers).map(([k, v]) => `${k}:${v}`).join('\n')}\n\n\0`);
   const again = (why) => { if (sock.destroyed && !live.connected && live.error === why) return; live.connected = false; live.error = why; sock.destroy(); setTimeout(() => connect(user, pass, gen), 30_000); };
-  const watch = setInterval(() => { if (gen !== live.gen) { clearInterval(watch); live.connected = false; sock.destroy(); } }, 2000);
+  const watch = setInterval(() => { if (gen !== live.gen) { live.connected = false; sock.destroy(); } }, 2000);
   sock.setTimeout(120_000, () => again('the feed went quiet'));
   sock.on('connect', () => frame('CONNECT', { 'accept-version': '1.1', host: '/', login: user, passcode: pass, 'heart-beat': '20000,20000' }));
   sock.on('error', (e) => again(e.message)); sock.on('close', () => { if (live.connected) again('the feed closed'); });
-  const beat = setInterval(() => (sock.destroyed ? clearInterval(beat) : sock.write('\n')), 20_000);
+  const beat = setInterval(() => { if (!sock.destroyed) sock.write('\n'); }, 20_000);
+  // Every connection ends here, however it ended: its timers go with it, so a feed that drops a thousand times in a
+  // year leaves nothing behind.
+  sock.on('close', () => { clearInterval(watch); clearInterval(beat); buf = Buffer.alloc(0); });
   sock.on('data', (d) => {
     buf = Buffer.concat([buf, d]);
+    if (buf.length > 30e6) return again('the feed sent more than could be read'); // a message with no end: start again rather than fill the memory
     for (let end; (end = buf.indexOf(0)) >= 0; buf = buf.subarray(end + 1)) {
       const text = buf.subarray(0, end).toString('utf8').replace(/^[\r\n]+/, '');
       const split = text.indexOf('\n\n'), cmd = text.slice(0, text.indexOf('\n'));
@@ -193,7 +197,7 @@ function connect(user, pass, gen = live.gen) {
 }
 function liveSnapshot(now) {
   const start = dayStart(now);
-  if (start !== live.day) { live.yesterday = live.slots; live.slots = new Map(); live.cancelled.clear(); live.seen.clear(); live.day = start; }
+  if (start !== live.day) { live.yesterday = live.slots; live.slots = new Map(); live.cancelled.clear(); live.seen.clear(); live.day = start; live.uidsBefore = live.uids; live.uids = new Map(); } // yesterday's activations are kept one more day for trains still running, then dropped
   for (const [id, t] of live.trains) if (now - t.seenAt > 45 * 60e3) live.trains.delete(id); // not heard of: finished or off the map
   const trains = [...live.trains].map(([id, t]) => { const a = whereIs(t, now), b = whereIs(t, now + AHEAD_MS); return { ...t, id, ...a, lat2: b.lat, lon2: b.lon, cancelled: false }; });
   const slot = Math.floor((now - start) / SLOT);

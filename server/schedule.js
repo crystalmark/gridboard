@@ -135,7 +135,12 @@ async function refresh() {
   }
   state.busy = false;
 }
-const save = () => { if (state.dir) try { writeSafe(path.join(state.dir, 'specials.json'), JSON.stringify({ date: state.date, fetchedAt: state.fetchedAt, list: state.list, vstp: state.vstp })); } catch { /* kept in memory */ } };
+const saveNow = () => { if (state.dir) try { writeSafe(path.join(state.dir, 'specials.json'), JSON.stringify({ date: state.date, fetchedAt: state.fetchedAt, list: state.list, vstp: state.vstp })); } catch { /* kept in memory */ } };
+const save = () => { clearTimeout(saveTimer); saveTimer = null; saveNow(); };
+// Late plans arrive in bursts all day: the card is written at most once in ten minutes for them. A power cut in
+// between loses only late plans the feed has sent since, and the day's file is fetched again at the next start.
+let saveTimer = null;
+const saveSoon = () => { saveTimer ||= setTimeout(save, 10 * 60e3).unref(); };
 // A message from the VSTP feed: a late-planned special is added for each day it runs; a deletion or cancellation removes it.
 export function addVstp(msg, now = Date.now()) {
   const r = parseVstp(msg); if (!r) return false;
@@ -144,7 +149,7 @@ export function addVstp(msg, now = Date.now()) {
   state.vstp = state.vstp.filter((x) => x.date >= dayOf(now - 86400e3) && !(x.uid === r.uid && dates.includes(x.date)));
   if (r.del) state.gone = [...(state.gone || []).filter((k) => k.slice(-10) >= dayOf(now - 86400e3)), ...dates.map((d) => `${r.uid}|${d}`)];
   else for (const d of dates) state.vstp.push({ uid: r.uid, headcode: r.headcode, atoc: r.atoc, route: r.route, date: d });
-  if (JSON.stringify(state.vstp) !== before || r.del) save();
+  if (JSON.stringify(state.vstp) !== before || r.del) saveSoon();
   return true;
 }
 let timer = null;

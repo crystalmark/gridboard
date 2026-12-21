@@ -1017,6 +1017,13 @@ setInterval(loadPower, 60_000);
 setInterval(loadSteam, 20_000);
 setInterval(tick, 1000);
 setInterval(pollConfig, 10_000);
+// A page left open for months gathers what no test will find. Once a night, in the small hours, it starts afresh:
+// only when nobody is using it, and only if the display's program is there to serve it again.
+const pageSince = Date.now();
+setInterval(async () => {
+  if (Date.now() - pageSince < 20 * 3600e3 || new Date().getHours() !== 4 || !$('sheet').hidden || !$('setup').hidden || asking) return;
+  try { if ((await getJson('healthz')).ok) location.reload(); } catch { /* not now: tried again in five minutes */ }
+}, 5 * 60e3);
 setInterval(loadGrid, 60_000);
 setInterval(loadFreq, 15_000);
 setInterval(loadTrains, 30_000);

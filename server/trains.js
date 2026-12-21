@@ -57,6 +57,7 @@ export async function departures({ station, destination, rows = 6 }) {
     const r = await fetch(`${BASE}/GetDepBoardWithDetails/${station.crs}?${q}`, { headers: { 'x-apikey': key, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
     if (!r.ok) throw new Error(`National Rail answered ${r.status}`);
     const value = normaliseBoard(await r.json(), rows);
+    for (const [k, h] of cache) if (Date.now() - h.at > 10 * 60_000) cache.delete(k); // boards nobody is looking at any more
     cache.set(id, { at: Date.now(), value });
     return value;
   } catch (e) {

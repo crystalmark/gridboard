@@ -397,3 +397,29 @@ test('extension with the display switched off: still greets Claude, offers displ
   assert.match(r[2].result.content[0].text, /127\.0\.0\.1/); assert.ok(!r[2].result.isError);
   assert.equal(r[3].result.isError, true); assert.match(r[3].result.content[0].text, /switch|wifi|wait/i);
 });
+test('months of running: the data cache keeps only what is still being asked for', async () => {
+  const { cached, sweep } = await import('../server/sources.js');
+  const day = 86400e3, t0 = Date.now(), real = Date.now;
+  try {
+    let size = 0;
+    // A year of half-hours, each asked for under its own key (as the power map does), plus one key used throughout.
+    for (let p = 0; p < 365 * 48; p++) {
+      Date.now = () => t0 + p * 30 * 60e3;
+      await cached(`test-pn:${p}`, 4 * 60e3, async () => new Array(100).fill(p));
+      await cached('test-steady', 60e3, async () => p);
+      size = Math.max(size, sweep(Date.now()));
+    }
+    assert.ok(size < 40, `cache grew to ${size}`);
+    assert.equal((await cached('test-steady', 60e3, async () => 'x')).value !== undefined, true);
+    Date.now = () => t0 + 366 * day; assert.ok(sweep(Date.now()) < 5);
+  } finally { Date.now = real; }
+});
+test('live trains: activations are dropped a day after their day ends', async () => {
+  const { applyTrust } = await import('../server/national.js');
+  const state = { trains: new Map(), stanox: new Map([['1', ['YORK', 'York', 53.96, -1.09]]]), cancelled: new Set(), seen: new Set(), uids: new Map(), uidsBefore: new Map([['OLD', 'C99999']]) };
+  applyTrust(state, { header: { msg_type: '0001' }, body: { train_id: '121A00MX21', train_uid: 'C12345 ' } });
+  applyTrust(state, { header: { msg_type: '0003' }, body: { train_id: '121A00MX21', loc_stanox: '1' } });
+  assert.equal(state.trains.get('121A00MX21').uid, 'C12345');
+  applyTrust(state, { header: { msg_type: '0003' }, body: { train_id: 'OLD', loc_stanox: '1' } }); // activated yesterday, still running
+  assert.equal(state.trains.get('OLD').uid, 'C99999');
+});

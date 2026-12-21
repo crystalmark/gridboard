@@ -59,7 +59,7 @@ if grep -qsE '^(ssh-|ecdsa-|sk-)' "$HOME_DIR/.ssh/authorized_keys"; then
   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/gridboard.conf
   systemctl reload ssh 2>/dev/null || true
 else
-  SSH_NOTE="Password login over SSH is still ON: no computer has a key here yet. Allow one (ask Claude on it, then tap Allow on the display) and run this script again to switch passwords off."
+  SSH_NOTE="Password login over SSH is still ON: no computer has a key here yet. Allow one (ask Claude on it, then tap Allow on the display) and run this script again to switch passwords off. pi/reset-for-gift.sh switches them off in any case."
 fi
 sed "s/__USER__/$RUN_AS/; s/__UID__/$RUN_UID/; s|__HOME__|$HOME_DIR|" "$SRC/pi/gridboard.service" > /etc/systemd/system/gridboard.service
 systemctl daemon-reload

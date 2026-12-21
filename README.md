@@ -62,7 +62,26 @@ Holding a finger on the clock for three seconds opens setup again later (a diffe
     sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail   # the same, but keep the rail logins you typed in
     sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail --keep-place   # and keep its station and place as its home
 
+    sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail --keep-place --keep-keys   # and keep your own computer allowed in
+
 It prints the display key for the card and switches the Pi off. Next time it is plugged in it opens on setup.
+
+It also closes the doors used while building it: every computer allowed to log in is forgotten (unless
+`--keep-keys`), password login over the network is switched off, and what was left from trying it out (programs set
+aside by a restore, the installer's copy, fetched timetables, shell history) is removed. Afterwards the only way in
+over the network is "Allow this computer", so try that once before running the reset.
+
+## Left running for months
+
+- Everything kept in memory has a limit: fetched data is dropped when nothing has asked for it in half an hour,
+  train records a day after their day ends, and a feed connection takes its timers with it when it closes.
+- The card is written only when a setting changes, once a day for timetables, and at most every ten minutes for
+  late-planned specials. Logs and the browser's profile are kept in memory.
+- The page starts afresh once a night (about 04:00) when nobody is using it and the program is there to serve it.
+- `pi/kiosk.sh` watches the page: if the program is up but the page has not reported in for three minutes (a frozen
+  or crashed page), the browser is closed and started again.
+- The program itself is restarted by systemd if it stops, is held to 800 MB, and goes back to its saved version if
+  it will not start.
 
 ## Switched off at the wall
 
