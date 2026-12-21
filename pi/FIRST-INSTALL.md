@@ -1,0 +1,132 @@
+# First install: checklist
+
+Nothing in `pi/` has run on a real Pi yet. This is the order to try things in, what should happen, and what to
+note down if it does not. Items marked **(untested)** are the ones most likely to need a fix.
+
+## 1. The card
+
+- [ ] Raspberry Pi Imager: **Raspberry Pi OS (64-bit) with desktop**, Bookworm or later.
+- [ ] In the Imager's settings: a user name and password, your wifi, wifi country GB, SSH on.
+      If you paste your Mac's public key there, the installer switches password login off straight away.
+- [ ] High-endurance card if you have one.
+
+## 2. Hardware
+
+- [ ] Display cable and power lead seated before first power-on. Use the official 5 V 3 A supply.
+- [ ] First boot reaches the desktop **by itself** (auto-login). If it stops at a login screen:
+      `sudo raspi-config` → System → Boot / Auto Login → Desktop Autologin.
+- [ ] The desktop is on the touch display and touch moves the pointer.
+
+## 3. Install
+
+The Pi is not called `gridboard` until the installer has run, so the first push goes to its first name or address.
+
+- [ ] From the Mac, in the repository: `pi/push.sh <user>@raspberrypi.local` (or `<user>@<ip address>`).
+- [ ] Watch for these in the output:
+  - [ ] **(untested)** Node 22 installs from NodeSource and `npm ci` finishes.
+  - [ ] "Installed. Reboot to start the display", then the display address and key. Write the key down.
+  - [ ] Any `NOTE:` lines (password login still on; `fsck.repair=yes` missing). Copy them to me.
+- [ ] `sudo reboot`
+
+If it stops early, send me the last 30 lines.
+
+## 4. First start
+
+- [ ] The browser opens full screen on the **setup screen** without a keyboard or mouse.
+      If the desktop shows instead: `cat ~/.config/labwc/autostart` and `echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP`.
+- [ ] **(untested)** The picture is the right way up, in landscape. If not: `wlr-randr` and send me the output
+      (the code assumes the panel is called `DSI-1`).
+- [ ] Wifi: your network is listed, the on-screen keyboard works, it joins.
+- [ ] Rail Data Marketplace key typed in and accepted. **(untested against the real service)**
+- [ ] Network Rail login typed in and accepted. Check "VSTP" is ticked on that account.
+- [ ] "All set" shows the address and key.
+
+## 5. The screens
+
+- [ ] Grid, Power, Trains, Steam each show live data. No "SAMPLE" badge on Trains once the logins are in.
+- [ ] Train dots appear on the map within about two minutes of the Network Rail login.
+- [ ] **(untested) Buttons that change things work**: tap ◐ and the theme changes. If a sheet says "Not changed",
+      tell me: that is the check that a tap came from the display's own screen, and it needs adjusting for the
+      Pi's browser. Nothing else in section 5 or 6 will work until it does.
+- [ ] ⚙ opens Settings. Show → Grid holds that screen; Take turns starts the rotation again.
+- [ ] **(untested)** Turn ↻: the picture turns **and touch still lands where you tap**. Try all four turns.
+- [ ] Text → Large: labels grow, the departure board stays whole.
+- [ ] Tap a station on the train map, tap a departure, confirm Follow. "Stop following" returns to what was showing.
+- [ ] Hold a finger still on the screen for two seconds: no browser menu appears. **(untested)**
+- [ ] Hold the clock for three seconds: setup opens again. Back out with Carry on.
+
+## 6. Memory and timetables
+
+About ten minutes after the Network Rail login is accepted, over SSH:
+
+- [ ] `systemctl status gridboard` → Memory well under 800M. Note the figure. **(untested: the timetable file is large)**
+- [ ] `journalctl -u gridboard -n 40 --no-pager` → no repeating errors.
+- [ ] `free -m` → no swap in use.
+
+## 7. Claude on the Mac
+
+- [ ] In a browser on the Mac: `http://gridboard.local:3002/extension` downloads `gridboard.mcpb`.
+- [ ] Remove the copy installed earlier (it pointed at `localhost`), install this one, enter the key.
+- [ ] "What is the display showing?" → an answer **with a photograph of the screen**. **(untested: needs `grim`)**
+- [ ] "Light theme" → the display changes within ten seconds. "Undo that" → it changes back.
+- [ ] "Add a screen showing the time in large figures" → it appears as a tab; the preview reports no errors.
+      Then change it once more: the screen must show the second version. **(a fault I fixed blind)**
+- [ ] Switch the display off at the wall, restart Claude Desktop, ask "is the display on?" →
+      a plain answer about checking power and wifi, not an error. Switch back on.
+- [ ] Do the display's tools appear in Claude Desktop's Code tab as well as Chat? Note the answer either way.
+
+## 8. Allow this computer (do this before the gift reset)
+
+- [ ] Ask Claude: "I want to change the display's own program." → the display asks "Allow … to log in?"
+- [ ] Tap Allow. **(untested: the service must be able to write `~/.ssh/authorized_keys`)**
+- [ ] Claude can then log in. Have it run `sudo -n true && echo ok` to confirm sudo needs no password.
+- [ ] ⚙ lists the computer. Remove needs two taps.
+- [ ] Run `sudo ~/gridboard-src/pi/install.sh` once more: with a key now in place it switches password login off.
+
+## 9. The way back
+
+- [ ] ⚙ shows a Restore button.
+- [ ] Break it on purpose: `echo 'throw new Error("test")' | sudo tee -a /opt/gridboard/server/server.js`
+      then `sudo systemctl restart gridboard`.
+      Within about a minute the display should put the saved program back by itself. **(untested)**
+- [ ] `sudo gridboard-restore --list` shows the broken copy kept aside.
+
+## 10. Night dimming
+
+- [ ] `ls /sys/class/backlight/` lists a panel, and `ls -l /sys/class/backlight/*/brightness` shows group `video`
+      with write permission. Send me the output if not.
+- [ ] Ask Claude: "dim the screen from now until 6:30" (or set the hours to cover now).
+      **(untested)** The backlight itself drops. If only the picture darkens and the panel still glows, tell me.
+- [ ] ⚙ → Night → Screen off: the panel goes dark. One touch wakes it and presses nothing.
+- [ ] Put the hours back: "night dimming from 22:30 to 06:30 at 25%".
+
+## 11. Power and recovery
+
+- [ ] Pull the plug while it is running, three times, a minute apart. Each time it comes back to the display with
+      its settings intact.
+- [ ] Unplug your router for a minute: setup does **not** appear for a short gap; after about half a minute it
+      does, and it goes away by itself when wifi returns.
+- [ ] **(untested)** Crash the page: `pkill -f -- '--type=renderer'`. The screen shows the browser's own error
+      page; within about four minutes the watchdog should close the browser and start it again.
+
+## 12. Before it is wrapped
+
+- [ ] Set its home first: ask Claude for Skipton station, the home postcode and the steam watch place.
+- [ ] Delete any test views. Take a card image now if you want one with your wifi on it.
+- [ ] Decide about your own access. The reset forgets every allowed computer and switches password login off;
+      add `--keep-keys` to keep your Mac allowed in.
+- [ ] `sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail --keep-place`
+      It prints the display key and switches the Pi off.
+- [ ] Power on once more: it opens on the setup screen with no wifi known. Unplug without joining.
+- [ ] Take an image of the finished card.
+- [ ] The card for Dad: the display's address (`gridboard.local`), the key, and "ask Claude on the Mac".
+
+## If something fails
+
+Send me, whichever apply:
+
+    systemctl status gridboard --no-pager
+    journalctl -u gridboard -n 60 --no-pager
+    journalctl --user -n 40 --no-pager
+    wlr-randr
+    cat /etc/os-release | head -3; node -v
