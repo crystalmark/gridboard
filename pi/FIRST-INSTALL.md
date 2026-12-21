@@ -37,20 +37,33 @@ If it stops early, send me the last 30 lines.
 - [ ] **(untested)** The picture is the right way up, in landscape. If not: `wlr-randr` and send me the output
       (the code assumes the panel is called `DSI-1`).
 - [ ] Wifi: your network is listed, the on-screen keyboard works, it joins.
-- [ ] Rail Data Marketplace key typed in and accepted. **(untested against the real service)**
+- [ ] Rail Data Marketplace key: skip this step if it has not come through. The departure board is then made from
+      the timetable, using the Network Rail login below.
+      If you have it: typed in and accepted. **(untested against the real service)**
 - [ ] Network Rail login typed in and accepted. Check "VSTP" is ticked on that account.
-- [ ] "All set" shows the address and key.
+- [ ] "All set" shows the address and key. Without the Marketplace key, its departures line reads
+      "from the timetable · rail key adds platform changes".
 
 ## 5. The screens
 
-- [ ] Grid, Power, Trains, Steam each show live data. No "SAMPLE" badge on Trains once the logins are in.
+- [ ] Grid, Power, Trains, Steam each show live data.
+- [ ] The departure board shows sample trains, with a "SAMPLE" badge, until the timetable has downloaded. The
+      download starts as soon as the Network Rail login is accepted. Note how long it takes on the Pi.
+      **(untested there)**
+- [ ] The badge then goes, and beside the station name it says "Departures · timetable + live delays".
+      "timetable only" means the live feed is not connected: wait two minutes, then send me the log.
+- [ ] Compare the next few trains with nationalrail.co.uk for the same station: times, destinations, platforms, and
+      a late one if there is one. A platform changed on the day will differ; the timetable cannot know.
+- [ ] If you see a cancelled train on nationalrail.co.uk, check it says CANCELLED here. **(never seen live)**
+- [ ] If the Marketplace key arrives later: hold the clock for three seconds, type it in, and the words beside the
+      station name change to plain "Departures". **(untested)**
 - [ ] Train dots appear on the map within about two minutes of the Network Rail login.
 - [ ] **(untested) Buttons that change things work**: tap ◐ and the theme changes. If a sheet says "Not changed",
       tell me: that is the check that a tap came from the display's own screen, and it needs adjusting for the
       Pi's browser. Nothing else in section 5 or 6 will work until it does.
 - [ ] ⚙ opens Settings. Show → Grid holds that screen; Take turns starts the rotation again.
 - [ ] **(untested)** Turn ↻: the picture turns **and touch still lands where you tap**. Try all four turns.
-- [ ] Text → Large: labels grow, the departure board stays whole.
+- [ ] Text → Large: labels grow, the departure board stays whole. Try it in portrait too.
 - [ ] Tap a station on the train map, tap a departure, confirm Follow. "Stop following" returns to what was showing.
 - [ ] Hold a finger still on the screen for two seconds: no browser menu appears. **(untested)**
 - [ ] Hold the clock for three seconds: setup opens again. Back out with Carry on.
@@ -59,7 +72,8 @@ If it stops early, send me the last 30 lines.
 
 About ten minutes after the Network Rail login is accepted, over SSH:
 
-- [ ] `systemctl status gridboard` → Memory well under 800M. Note the figure. **(untested: the timetable file is large)**
+- [ ] `systemctl status gridboard` → Memory well under 800M. Note the figure. It was about 200M on the Mac.
+      **(untested: the timetable now carries platforms too, so it is half as big again as it was)**
 - [ ] `journalctl -u gridboard -n 40 --no-pager` → no repeating errors.
 - [ ] `free -m` → no swap in use.
 
