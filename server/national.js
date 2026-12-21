@@ -10,6 +10,7 @@ import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { secret } from './secrets.js';
+import { writeSafe } from './safe.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // [tiploc, name, lat, lon] for every station, from NaPTAN (Open Government Licence).
@@ -135,14 +136,14 @@ export function whereIs(t, now) {
 async function loadCorpus(user, pass, dataDir) {
   const file = path.join(dataDir, 'corpus.json');
   let rows;
-  if (existsSync(file)) rows = JSON.parse(readFileSync(file, 'utf8'));
-  else {
+  if (existsSync(file)) try { rows = JSON.parse(readFileSync(file, 'utf8')); } catch { rows = null; } // damaged: fetched again
+  if (!rows) {
     const r = await fetch('https://publicdatafeeds.networkrail.co.uk/ntrod/SupportingFileAuthenticate?type=CORPUS', { headers: { authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') }, signal: AbortSignal.timeout(60_000) });
     if (!r.ok) throw Object.assign(new Error(`Network Rail reference data answered ${r.status}`), { refused: r.status === 401 || r.status === 403 });
     const buf = Buffer.from(await r.arrayBuffer());
     const j = JSON.parse((buf[0] === 0x1f ? gunzipSync(buf) : buf).toString('utf8'));
     rows = (j.TIPLOCDATA || []).filter((x) => x.STANOX?.trim() && x.TIPLOC?.trim()).map((x) => [x.STANOX.trim(), x.TIPLOC.trim()]);
-    writeFileSync(file, JSON.stringify(rows));
+    writeSafe(file, JSON.stringify(rows));
   }
   for (const [stanox, tiploc] of rows) { const g = byTiploc.get(tiploc); if (g && !live.stanox.has(stanox)) live.stanox.set(stanox, g); }
 }

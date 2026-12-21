@@ -22,6 +22,7 @@ import { openSecrets, secret, saveSecrets } from './secrets.js';
 import { checkRailKey } from './trains.js';
 import { checkNetworkRail } from './national.js';
 import { writeFileSync } from 'node:fs';
+import { writeSafe } from './safe.js';
 import os from 'node:os';
 import qrcode from 'qrcode-generator';
 import { existsSync, readFileSync } from 'node:fs';
@@ -115,7 +116,7 @@ const server = http.createServer(async (req, res) => {
         const r = store.update({ orientation: next[(next.indexOf(store.get().config.orientation) + 1) % 4] }, 'screen turned');
         return json(res, 200, { ok: !r.error, orientation: store.get().config.orientation });
       }
-      if (p === '/api/setup/done' && req.method === 'POST') { if (!demo) writeFileSync(SETUP_FILE, JSON.stringify({ at: new Date().toISOString() })); return json(res, 200, { ok: true }); }
+      if (p === '/api/setup/done' && req.method === 'POST') { if (!demo) writeSafe(SETUP_FILE, JSON.stringify({ at: new Date().toISOString() })); return json(res, 200, { ok: true }); }
       if (p === '/api/setup/rail' && req.method === 'POST') {
         const b = await post(); if (!b || typeof b.key !== 'string' || b.key.trim().length < 8) return json(res, 200, { ok: false, message: 'That does not look like a key. Check it and try again.' });
         const verdict = demo ? (b.key.includes('wrong') ? 'no' : 'yes') : await checkRailKey(b.key.trim());

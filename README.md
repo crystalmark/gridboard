@@ -63,6 +63,18 @@ Holding a finger on the clock for three seconds opens setup again later (a diffe
 
 It prints the display key for the card and switches the Pi off. Next time it is plugged in it opens on setup.
 
+## Switched off at the wall
+
+The display is expected to lose power without warning, and is built for it:
+- Every file it keeps (settings, custom views, rail logins, timetables) is written whole or not at all
+  (`server/safe.js`), and settings and logins also have a spare copy from the last good start.
+- `pi/install.sh` keeps system logs in memory (so they are lost at power-off), turns off the swap file, and
+  `pi/kiosk.sh` keeps the browser's profile in memory. Day to day, about the only thing written to the card is the
+  timetable file, once a night.
+- Not done: a read-only system partition (Raspberry Pi OS "overlay file system"). It protects the operating system
+  itself completely, but wifi details, settings and updates then need a separate writable partition. Worth doing only
+  if a card is ever corrupted in use. Use a "high endurance" card, and keep an image of the finished card.
+
 ## Touch
 
 Every screen answers a tap with a sheet of detail in the same style (it closes after a minute, or with ✕):

@@ -2,20 +2,20 @@
 // Custom views live beside it as var/custom/<name>/index.html with their own previous version kept for undo.
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync, rmSync, copyFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { writeSafe, readKept } from './safe.js';
 import { DEFAULT_CONFIG, mergeConfig, isCustomName } from '../public/shared.js';
 
 export function openStore(dir) {
   mkdirSync(path.join(dir, 'custom'), { recursive: true });
   const file = path.join(dir, 'config.json');
   let state = { version: 1, updatedAt: new Date().toISOString(), config: structuredClone(DEFAULT_CONFIG), history: [] };
-  if (existsSync(file)) {
-    try {
-      const s = JSON.parse(readFileSync(file, 'utf8'));
-      // Settings added since the file was written take their defaults.
-      state = { ...state, ...s, config: { ...structuredClone(DEFAULT_CONFIG), ...s.config, panels: { ...DEFAULT_CONFIG.panels, ...s.config?.panels }, steam: { ...structuredClone(DEFAULT_CONFIG.steam), ...s.config?.steam } } };
-    } catch (e) { console.error('config.json unreadable, starting from defaults:', e.message); }
+  if (existsSync(file) || existsSync(file + '.bak')) {
+    const s = readKept(file); // the file, or the copy from the last good start if a power cut or card fault damaged it
+    // Settings added since the file was written take their defaults.
+    if (s?.config) state = { ...state, ...s, config: { ...structuredClone(DEFAULT_CONFIG), ...s.config, panels: { ...DEFAULT_CONFIG.panels, ...s.config?.panels }, steam: { ...structuredClone(DEFAULT_CONFIG.steam), ...s.config?.steam } } };
+    else console.error('config.json unreadable, starting from defaults');
   }
-  const save = () => { const tmp = file + '.tmp'; writeFileSync(tmp, JSON.stringify(state, null, 2)); renameSync(tmp, file); };
+  const save = () => writeSafe(file, JSON.stringify(state, null, 2));
   const customDir = (name) => path.join(dir, 'custom', name);
   const listCustom = () => readdirSync(path.join(dir, 'custom'), { withFileTypes: true })
     .filter((d) => d.isDirectory() && existsSync(path.join(customDir(d.name), 'index.html'))).map((d) => d.name).sort();
@@ -56,7 +56,7 @@ export function openStore(dir) {
       mkdirSync(customDir(name), { recursive: true });
       const p = path.join(customDir(name), 'index.html');
       if (existsSync(p)) copyFileSync(p, p + '.prev');
-      writeFileSync(p + '.tmp', html); renameSync(p + '.tmp', p);
+      writeSafe(p, html);
       state = { ...state, version: state.version + 1, updatedAt: new Date().toISOString() }; save(); // so the display reloads it
       return { ok: true };
     },

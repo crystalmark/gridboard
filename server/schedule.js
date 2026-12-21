@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { writeSafe } from './safe.js';
 import { GEO } from './national.js';
 import { secret } from './secrets.js';
 
@@ -97,7 +98,7 @@ function index() {
   for (const r of state.all) for (const [m, k] of [[state.byUid, r.uid], [state.byHead, r.headcode]]) { const l = m.get(k); if (l) l.push(r); else m.set(k, [r]); }
 }
 const ALL_FILE = 'schedules.json';
-const saveAll = () => { if (state.dir) try { writeFileSync(path.join(state.dir, ALL_FILE), JSON.stringify({ date: state.date, all: state.all.map((r) => [r.uid, r.headcode, r.atoc, r.date, Array.from(r.pts)]) })); } catch { /* kept in memory */ } };
+const saveAll = () => { if (state.dir) try { writeSafe(path.join(state.dir, ALL_FILE), JSON.stringify({ date: state.date, all: state.all.map((r) => [r.uid, r.headcode, r.atoc, r.date, Array.from(r.pts)]) })); } catch { /* kept in memory */ } };
 // The timetable of the train the live feed has just reported: by schedule number if known, else by headcode, and in
 // either case the one due at that station (tiploc) nearest the time it was due there. → { uid, headcode, atoc, route } or null.
 export function findSchedule({ uid, headcode, tiploc, at }) {
@@ -118,12 +119,16 @@ async function refresh() {
     if (lines < 1000) throw new Error('The schedule file was empty: is the SCHEDULE feed ticked on the Network Rail account?');
     // Trains that set off before midnight are still running when the new file arrives: theirs are kept a day longer.
     const yesterday = dayOf(Date.now() - 86400e3);
-    Object.assign(state, { date: today, list, all: [...state.all.filter((x) => x.date === yesterday), ...all], fetchedAt: Date.now(), error: null });
+    Object.assign(state, { quick: 0, date: today, list, all: [...state.all.filter((x) => x.date === yesterday), ...all], fetchedAt: Date.now(), error: null });
     index(); save(); saveAll();
-  } catch (e) { state.error = e.message; }
+  } catch (e) {
+    state.error = e.message;
+    // Just switched on, the wifi is often not up yet: tried again every two minutes for the first ten, then at the usual pace.
+    if ((state.quick = (state.quick || 0) + 1) <= 5) setTimeout(refresh, 2 * 60e3).unref?.();
+  }
   state.busy = false;
 }
-const save = () => { if (state.dir) try { writeFileSync(path.join(state.dir, 'specials.json'), JSON.stringify({ date: state.date, fetchedAt: state.fetchedAt, list: state.list, vstp: state.vstp })); } catch { /* kept in memory */ } };
+const save = () => { if (state.dir) try { writeSafe(path.join(state.dir, 'specials.json'), JSON.stringify({ date: state.date, fetchedAt: state.fetchedAt, list: state.list, vstp: state.vstp })); } catch { /* kept in memory */ } };
 // A message from the VSTP feed: a late-planned special is added for each day it runs; a deletion or cancellation removes it.
 export function addVstp(msg, now = Date.now()) {
   const r = parseVstp(msg); if (!r) return false;

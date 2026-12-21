@@ -47,6 +47,16 @@ sudo -u "$RUN_AS" mkdir -p "$HOME_DIR/.config/labwc"
 AUTOSTART="$HOME_DIR/.config/labwc/autostart"
 grep -qs gridboard "$AUTOSTART" || echo '/opt/gridboard/pi/kiosk.sh &' | sudo -u "$RUN_AS" tee -a "$AUTOSTART" >/dev/null
 
+# The display is switched off at the wall, so as little as possible is written to the card, and nothing that matters
+# is left half-written: system logs are kept in memory (lost at power-off), there is no swap file on the card, and the
+# browser keeps its profile in memory (see kiosk.sh). The display's own files are saved whole (server/safe.js).
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=16M\n' > /etc/systemd/journald.conf.d/gridboard.conf
+systemctl restart systemd-journald || true
+if command -v dphys-swapfile >/dev/null; then dphys-swapfile swapoff || true; systemctl disable --now dphys-swapfile || true; fi
+CMDLINE=/boot/firmware/cmdline.txt; [ -f "$CMDLINE" ] || CMDLINE=/boot/cmdline.txt
+grep -qs 'fsck.repair=yes' "$CMDLINE" || echo "NOTE: $CMDLINE does not have fsck.repair=yes: add it so the card is checked and mended at every start."
+
 echo
 echo "Installed. Reboot to start the display:  sudo reboot"
 echo "For the card that goes with the display:"

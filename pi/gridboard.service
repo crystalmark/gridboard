@@ -12,7 +12,7 @@ Environment=NODE_ENV=production PORT=3002 GRIDBOARD_DATA=/var/lib/gridboard XDG_
 ExecStart=/usr/bin/node server/server.js
 Restart=always
 RestartSec=3
-MemoryMax=300M
+MemoryMax=800M
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/var/lib/gridboard

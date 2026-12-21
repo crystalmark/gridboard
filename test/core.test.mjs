@@ -257,3 +257,24 @@ test('moving trains: every timetable is kept, and a train runs along its own bet
   mv('2', 'DEPARTURE', left + 12 * 60e3);
   assert.notDeepEqual(whereIs(t(), left + 14 * 60e3), { lat: ke[2], lon: ke[3] }, 'and sets off when it reports leaving');
 });
+
+import * as fsx from 'node:fs';
+import * as osx from 'node:os';
+import * as nodePath from 'node:path';
+import * as storeX from '../server/store.js';
+import * as secretsX from '../server/secrets.js';
+const { writeFileSync: put, readFileSync: get, existsSync: there } = fsx;
+test('power cut: a file damaged mid-write is replaced by the copy from the last good start', () => {
+  const dir = fsx.mkdtempSync(nodePath.join(osx.tmpdir(), 'gridboard-'));
+  let store = storeX.openStore(dir); store.update({ theme: 'amber' }, 'test');
+  store = storeX.openStore(dir);                                         // a good start: the spare copy is taken
+  assert.ok(there(nodePath.join(dir, 'config.json.bak')));
+  assert.ok(!there(nodePath.join(dir, 'config.json.tmp')), 'nothing half-written is left behind');
+  put(nodePath.join(dir, 'config.json'), get(nodePath.join(dir, 'config.json'), 'utf8').slice(0, 200)); // the plug is pulled mid-write
+  assert.equal(storeX.openStore(dir).get().config.theme, 'amber', 'settings survive');
+  put(nodePath.join(dir, 'config.json'), ''); put(nodePath.join(dir, 'config.json.bak'), '{');
+  assert.equal(storeX.openStore(dir).get().config.theme, 'dark', 'both gone: defaults, not a crash');
+  secretsX.openSecrets(dir); secretsX.saveSecrets({ NR_FEED_USER: 'someone' }); secretsX.openSecrets(dir);
+  put(nodePath.join(dir, 'secrets.json'), '{"NR_FE'); secretsX.openSecrets(dir);
+  assert.equal(secretsX.secret('NR_FEED_USER'), 'someone', 'the rail login survives too');
+});

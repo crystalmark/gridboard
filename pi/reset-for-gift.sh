@@ -17,9 +17,9 @@ read -r -p "Type yes to go ahead: " ANSWER
 [ "$ANSWER" = yes ] || { echo "Nothing changed."; exit 1; }
 
 systemctl stop gridboard
-rm -f "$DATA/config.json" "$DATA/setup.json"
+rm -f "$DATA/config.json" "$DATA/config.json.bak" "$DATA/setup.json" "$DATA"/*.tmp
 rm -rf "$DATA/custom"
-[ -n "$KEEP_RAIL" ] || rm -f "$DATA/secrets.json" "$DATA/corpus.json"
+[ -n "$KEEP_RAIL" ] || rm -f "$DATA/secrets.json" "$DATA/secrets.json.bak" "$DATA/corpus.json"
 # The browser's own memory of the last session, so it starts clean.
 rm -rf "$HOME_DIR/.config/chromium" "$HOME_DIR/.cache/chromium"
 # Shell history may hold things typed while trying it out.
