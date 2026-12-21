@@ -96,9 +96,7 @@ function tick() {
     shown = view; if (!$('sheet').hidden) closeSheet();
     const custom = !VIEWS.includes(view);
     $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-power').hidden = view !== 'power'; $('view-custom').hidden = !custom;
-    $('credit').textContent = view === 'grid' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO Carbon Intensity (CC BY 4.0) and embedded wind · Sheffield Solar PV_Live · Open-Meteo'
-      : view === 'power' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO (Open Data Licence, CC BY 4.0) · Power Station Dictionary (MIT) · Open-Meteo'
-      : view === 'trains' || view === 'follow' || view === 'steam' ? (boardData?.source === 'timetable' ? '' : 'Powered by National Rail Enquiries · ') + 'Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
+    credit();
     if (view === 'trains') { loadTrains(); loadRail(); }
     if (view === 'follow') loadFollow();
     if (view === 'steam') loadSteam();
@@ -236,11 +234,20 @@ function sampleNote() {
   const el = $('sample'); el.hidden = !(boardSample || railSample);
   el.textContent = boardSample && railSample ? 'SAMPLE TRAINS · NOT LIVE' : boardSample ? 'SAMPLE DEPARTURES · NOT LIVE' : 'MAP AND FIGURES ARE SAMPLES';
 }
+// Whose data is on the screen. National Rail is credited only when its board is what is shown, which is not known
+// until the board has loaded: so this is called again then.
+function credit() {
+  const v = shown, darwin = (b) => !!b && !b.sample && b.source !== 'timetable';
+  const national = v === 'trains' ? darwin(boardData) : v === 'follow' ? !!follow?.from && darwin(follow) : false;
+  $('credit').textContent = v === 'grid' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO Carbon Intensity (CC BY 4.0) and embedded wind · Sheffield Solar PV_Live · Open-Meteo'
+    : v === 'power' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO (Open Data Licence, CC BY 4.0) · Power Station Dictionary (MIT) · Open-Meteo'
+    : v === 'trains' || v === 'follow' || v === 'steam' ? (national ? 'Powered by National Rail Enquiries · ' : '') + 'Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
+}
 async function loadTrains() {
   if (!config || shown !== 'trains') return;
   $('stn').textContent = config.station.name;
   let b; try { b = await track('trains', getJson('api/trains')); } catch { return; }
-  boardData = b;
+  boardData = b; credit();
   $('stn').textContent = b.station?.name || config.station.name;
   // Made from the timetable rather than National Rail's own board: said so, as its times are less sure.
   $('stn-sub').textContent = (config.destination ? `Trains to ${config.destination.name}` : 'Departures') + (b.source === 'timetable' ? (b.liveDelays ? ' · timetable + live delays' : ' · timetable only') : '');
@@ -490,7 +497,7 @@ $('f-out').addEventListener('click', () => zoomBy(1));
 async function loadFollow() {
   if (!config?.follow || shown !== 'follow') return;
   try { follow = await track('follow', getJson('api/follow')); followSkew = follow.now - Date.now(); backdrop ||= await getJson('api/rail/stations'); } catch { return; }
-  drawFollow();
+  credit(); drawFollow();
 }
 const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 function drawFollow() {

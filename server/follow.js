@@ -56,5 +56,5 @@ export async function followSnapshot(config, now = Date.now()) {
   for (const s of board.services) { const j = journey(s, f.from, f.to, now); if (j && now < j.calls.at(-1).t + 90_000) memory.trains.set(j.key, j); } // fresher times replace remembered ones
   for (const [k, j] of memory.trains) if (now > j.calls.at(-1).t + 90_000) memory.trains.delete(k);                // arrived a while ago
   const trains = [...memory.trains.values()].sort((a, b) => a.calls[0].t - b.calls[0].t);
-  return { configured: true, from: f.from, to: f.to, sample: !!board.sample, now, train: trains[0] || null, after: trains.slice(1, 3).map((t) => ({ title: t.title, leaves: t.calls[0].t })), error: board.error || null };
+  return { configured: true, from: f.from, to: f.to, sample: !!board.sample, source: board.source || null, now, train: trains[0] || null, after: trains.slice(1, 3).map((t) => ({ title: t.title, leaves: t.calls[0].t })), error: board.error || null };
 }
