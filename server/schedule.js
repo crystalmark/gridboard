@@ -43,11 +43,15 @@ export function parseSchedule(line, every = false) {
     if (m + add < last - 600) add += 1440; // past midnight
     last = m + add; if (!g) continue;  // junctions and sidings have no place on the map
     const stop = l.location_type === 'LO' || l.location_type === 'LT' || !!(l.arrival && l.departure) && !l.pass;
-    route.push({ name: g[1], lat: g[2], lon: g[3], m: last, stop, c: g[0] });
+    // What a passenger is told: the advertised times and the booked platform, kept only where there are any.
+    const pub = l.public_departure || l.public_arrival ? `${(l.platform || '').trim()}/${(l.public_departure || '').slice(0, 4)}/${(l.public_arrival || '').slice(0, 4)}` : '';
+    route.push({ name: g[1], lat: g[2], lon: g[3], m: last, stop, c: g[0], ...(pub ? { pub } : {}) });
   }
   if (route.length < 2) return null;
   return { ...rec, headcode: head, atoc: s.atoc_code || null, route };
 }
+// The passenger's side of a packed timetable, one entry per station passed: "platform/departs/arrives" or nothing.
+const packPublic = (route) => (route.some((p) => p.pub) ? route.map((p) => p.pub || '').join(',') : null);
 // A very-short-term plan from the VSTP feed (same facts, different shape) → the same compact record.
 export function parseVstp(msg) {
   const s = msg?.VSTPCIFMsgV1?.schedule; if (!s) return null;
@@ -91,13 +95,13 @@ export async function readSchedules(gzStream, dates) {
     for (const d of dates) if (runsOn(r, d)) {
       const k = `${r.uid}|${d}`;
       if (r.stp === 'C') cancels.push(k);
-      else { const old = keep.get(k); if (!old || r.stp < old.stp) keep.set(k, { uid: r.uid, stp: r.stp, headcode: r.headcode || '', atoc: r.atoc, date: d, pts: pack(r.route), ...(SPECIAL.test(r.headcode || '') ? { route: r.route.map(({ c, ...p }) => p) } : {}) }); }
+      else { const old = keep.get(k); if (!old || r.stp < old.stp) keep.set(k, { uid: r.uid, stp: r.stp, headcode: r.headcode || '', atoc: r.atoc, date: d, pts: pack(r.route), pub: packPublic(r.route), ...(SPECIAL.test(r.headcode || '') ? { route: r.route.map(({ c, pub, ...p }) => p) } : {}) }); }
     }
   }
   for (const k of cancels) keep.delete(k);
   const all = [...keep.values()];
   if (broke) throw new Error(`The schedule download broke off: ${broke.message || broke}`);
-  return { lines, list: all.filter((r) => r.route).map(({ uid, headcode, atoc, route, date }) => ({ uid, headcode, atoc, route, date })), all: all.map(({ uid, headcode, atoc, date, pts }) => ({ uid, headcode, atoc, date, pts })) };
+  return { lines, list: all.filter((r) => r.route).map(({ uid, headcode, atoc, route, date }) => ({ uid, headcode, atoc, route, date })), all: all.map(({ uid, headcode, atoc, date, pts, pub }) => ({ uid, headcode, atoc, date, pts, ...(pub ? { pub } : {}) })) };
 }
 // Every train is looked up by its schedule number (when the live feed has said which) or by its headcode.
 function index() {
@@ -105,7 +109,7 @@ function index() {
   for (const r of state.all) for (const [m, k] of [[state.byUid, r.uid], [state.byHead, r.headcode]]) { const l = m.get(k); if (l) l.push(r); else m.set(k, [r]); }
 }
 const ALL_FILE = 'schedules.json';
-const saveAll = () => { if (state.dir) try { writeSafe(path.join(state.dir, ALL_FILE), JSON.stringify({ date: state.date, all: state.all.map((r) => [r.uid, r.headcode, r.atoc, r.date, Array.from(r.pts)]) })); } catch { /* kept in memory */ } };
+const saveAll = () => { if (state.dir) try { writeSafe(path.join(state.dir, ALL_FILE), JSON.stringify({ date: state.date, all: state.all.map((r) => [r.uid, r.headcode, r.atoc, r.date, Array.from(r.pts), r.pub || 0]) })); } catch { /* kept in memory */ } };
 // The timetable of the train the live feed has just reported: by schedule number if known, else by headcode, and in
 // either case the one due at that station (tiploc) nearest the time it was due there. → { uid, headcode, atoc, route } or null.
 export function findSchedule({ uid, headcode, tiploc, at }) {
@@ -158,10 +162,32 @@ let timer = null;
 export function startSchedule(dataDir) {
   state.dir = dataDir;
   try { const f = path.join(dataDir, 'specials.json'); if (existsSync(f)) Object.assign(state, JSON.parse(readFileSync(f, 'utf8'))); } catch { /* fetched afresh */ }
-  try { const f = path.join(dataDir, ALL_FILE); if (existsSync(f)) { const j = JSON.parse(readFileSync(f, 'utf8')); if (j.date === state.date) { state.all = j.all.map(([uid, headcode, atoc, date, pts]) => ({ uid, headcode, atoc, date, pts: Int32Array.from(pts) })); index(); } } } catch { /* fetched afresh */ }
+  try { const f = path.join(dataDir, ALL_FILE); if (existsSync(f)) { const j = JSON.parse(readFileSync(f, 'utf8')); if (j.date === state.date) { state.all = j.all.map(([uid, headcode, atoc, date, pts, pub]) => ({ uid, headcode, atoc, date, pts: Int32Array.from(pts), ...(pub ? { pub } : {}) })); index(); } } } catch { /* fetched afresh */ }
   const due = () => { const now = Date.now(), hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(now)); return state.date !== dayOf(now) ? (hour >= 3 || !state.date || now - state.fetchedAt > 30 * 3600e3) && now - state.fetchedAt > 3600e3 * (state.error ? 0.5 : 0) : false; };
-  const tick = () => { if (due() || (!state.list.length && !state.fetchedAt) || (!state.all.length && Date.now() - (state.triedAt || 0) > 30 * 60e3)) refresh(); };
+  const tick = () => { if (due() || (!state.list.length && !state.fetchedAt) || (state.all.length && !state.all.some((r) => r.pub) && Date.now() - (state.triedAt || 0) > 30 * 60e3) || (!state.all.length && Date.now() - (state.triedAt || 0) > 30 * 60e3)) refresh(); };
   tick(); clearInterval(timer); timer = setInterval(tick, 20 * 60e3);
+}
+// Every advertised departure from a station between two moments, from the timetables held: for the departure board
+// when there is no National Rail key (server/board.js). → [{ uid, date, headcode, atoc, i (place along its route),
+// due (ms), platform, calls:[{name, crs, t}] (the advertised stops after it) }], soonest first; null if no
+// timetable with advertised times is held.
+const hhmm = (text, workingMin) => { const m = Number(text.slice(0, 2)) * 60 + Number(text.slice(2, 4)); return m + 1440 * Math.round((workingMin - m) / 1440); }; // on the same day as the working time
+export function departuresFrom(crs, from, to) {
+  const gi = GEO.findIndex((g) => g[4] === crs); if (gi < 0 || !state.all.some((r) => r.pub)) return null;
+  const out = [];
+  for (const r of state.all) {
+    if (!r.pub) continue;
+    const base = midnight(r.date), first = base + (r.pts[0] & 8191) * 30e3; if (first > to || first < from - 30 * 3600e3) continue;
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      if (Math.floor(r.pts[i] / 16384) !== gi) continue;
+      const pub = r.pub.split(','), [platform, dep] = (pub[i] || '').split('/'); if (!dep) continue;
+      const due = base + hhmm(dep, (r.pts[i] & 8191) / 2) * 60e3; if (due < from || due > to) continue;
+      const calls = [];
+      for (let k = i + 1; k < r.pts.length; k++) { const [, d, a] = (pub[k] || '').split('/'); if (!d && !a) continue; const g = GEO[Math.floor(r.pts[k] / 16384)]; calls.push({ name: g[1], crs: g[4] || null, t: base + hhmm(a || d, (r.pts[k] & 8191) / 2) * 60e3 }); }
+      if (calls.length) out.push({ uid: r.uid, date: r.date, headcode: r.headcode, atoc: r.atoc, i, start: first, due, platform: platform || '', calls });
+    }
+  }
+  return out.sort((a, b) => a.due - b.due);
 }
 export const scheduleStatus = () => ({ date: state.date, specials: state.list.length, trains: state.all.length, latePlans: state.vstp.length, fetchedAt: state.fetchedAt || null, error: state.error, busy: state.busy });
 // Today's specials with real clock times: [{ uid, headcode, operator, route:[{name,lat,lon,t,stop}] }].

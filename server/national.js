@@ -117,6 +117,16 @@ export function applyTrust(state, msg, now = Date.now()) {
   if (special && g && trail.at(-1)?.[2] !== g[1]) trail.push([g[2], g[3], g[1]]);
   state.trains.set(id, { lat: g ? g[2] : prev.lat, lon: g ? g[3] : prev.lon, late: b.variation_status === 'LATE' ? mins : 0, freight: !special && FREIGHT.has(id[2]), seenAt: now, headcode, uid, place: g ? g[1] : prev.place, ...(plan ? { plan, anchor } : {}), ...(special ? { special, trail } : {}) });
 }
+// What the live feed knows of each train, by its schedule number: for the departure board built from the timetables
+// (server/board.js). → Map uid → [{ late (min), at (place along its timetable, or null), start (ms its timetable
+// begins, or null), seenAt }], and the schedule numbers of trains cancelled today.
+export function liveByUid() {
+  const by = new Map();
+  for (const t of live.trains.values()) { const uid = t.uid || t.plan?.uid; if (!uid) continue; const l = by.get(uid) || []; l.push({ late: t.late || 0, at: t.anchor ? t.anchor.i : null, start: t.plan ? t.plan.route[0].t : null, seenAt: t.seenAt }); by.set(uid, l); }
+  const cancelled = new Set(); for (const id of live.cancelled) { const u = live.uids?.get(id) || live.uidsBefore?.get(id); if (u) cancelled.add(u); }
+  return { by, cancelled, connected: live.connected, started: live.started };
+}
+export const operatorName = (atoc) => OPERATORS[atoc] || '';
 // The timetables come from server/schedule.js, handed over in server.js: ({uid, headcode, tiploc, at}) → {route:[{name,lat,lon,t,stop}], atoc} or null.
 export const useSchedules = (fn) => { live.match = fn; };
 // How far along its timetable a train is: timetable time at its last station report, plus the time since, but never

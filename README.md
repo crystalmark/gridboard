@@ -48,7 +48,10 @@ Without `RAIL_API_KEY` the trains are samples and the screen says so.
    It installs the service, the kiosk, the wifi permission and the name `gridboard.local`, and prints the display key.
 3. Reboot. The display opens on its setup screen: wifi, then the two free rail logins (each can be skipped, and
    shows sample trains until filled in), then "All set" with the address and key for Claude.
-   - Departure board and follow-a-train: a key from raildata.org.uk ("Live Departure Board").
+   - Departure board and follow-a-train: a key from raildata.org.uk ("Live Departure Board"). Without it, but with
+     the Network Rail account below, the board is made from the timetable and each train's live lateness
+     (`server/board.js`) and says so beside the station name: real trains, booked platforms, no platform changes,
+     delay reasons or coach counts. With neither, sample trains.
    - Map of every train and the national figures: a Network Rail open data account
      (publicdatafeeds.networkrail.co.uk, "Train Movements").
    Both are typed in on the screen, checked, and kept in `/var/lib/gridboard/secrets.json` (readable only by the

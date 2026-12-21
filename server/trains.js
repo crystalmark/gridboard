@@ -3,6 +3,7 @@
 // as such on screen, so the layout can be seen and worked on.
 import { secret } from './secrets.js';
 import { nearHubs } from './national.js';
+import { timetableBoard } from './board.js';
 
 const BASE = process.env.RAIL_API_BASE || 'https://api1.raildata.org.uk/1010-live-departure-board-dep1_2/LDBWS/api/20220120';
 const cache = new Map();
@@ -48,7 +49,10 @@ export function sampleBoard(station, rows = 10, now = new Date(), destination = 
 
 export async function departures({ station, destination, rows = 6 }) {
   const key = secret('RAIL_API_KEY');
-  if (!key) return sampleBoard(station, rows, new Date(), destination);
+  // Without National Rail's key the board is made from Network Rail's timetables and live lateness, if that login
+  // is in (server/board.js); with neither, sample trains.
+  const own = () => (secret('NR_FEED_USER') ? timetableBoard({ station, destination, rows }) : null);
+  if (!key) return own() || sampleBoard(station, rows, new Date(), destination);
   const id = `${station.crs}:${destination?.crs || ''}:${rows}`;
   const hit = cache.get(id);
   if (hit && Date.now() - hit.at < 25_000) return hit.value;
@@ -63,7 +67,7 @@ export async function departures({ station, destination, rows = 6 }) {
   } catch (e) {
     // Trains that are minutes old are worse than none: after two minutes say so instead.
     if (hit && Date.now() - hit.at < 120_000) return { ...hit.value, stale: true };
-    return { station, generatedAt: new Date().toISOString(), services: [], messages: [], sample: false, error: e.message };
+    return own() || { station, generatedAt: new Date().toISOString(), services: [], messages: [], sample: false, error: e.message };
   }
 }
 

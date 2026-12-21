@@ -442,3 +442,31 @@ test('night dimming: inside its hours (across midnight, UK time) the screen is d
   assert.equal(canDim(), true);
   dimNow(25); assert.equal(read(), '8'); dimNow(1); assert.equal(read(), '1'); dimNow(0); assert.equal(read(), '0'); dimNow(100); assert.equal(read(), '31');
 });
+test('departure board from the timetable: advertised times, booked platforms, live lateness, trains that have left', async () => {
+  const { departuresFrom } = await import('../server/schedule.js');
+  const { timetableBoard } = await import('../server/board.js');
+  const loc = (type, tiploc, extra) => ({ location_type: type, tiploc_code: tiploc, ...extra });
+  const sch = (uid, head, locs) => JSON.stringify({ JsonScheduleV1: { CIF_train_uid: uid, CIF_stp_indicator: 'P', schedule_start_date: '2026-12-14', schedule_end_date: '2026-12-26', schedule_days_runs: '1111111', atoc_code: 'NT', transaction_type: 'Create', schedule_segment: { signalling_id: head, schedule_location: locs } } });
+  const run = (dep, mid, arr, plat) => [loc('LO', 'SKPT', { departure: dep + 'H', public_departure: dep, platform: plat }), loc('LI', 'KEIGHLY', { arrival: mid, departure: mid, public_arrival: mid, public_departure: mid, platform: '2' }), loc('LT', 'LEEDS', { arrival: arr, public_arrival: arr, platform: '5' })];
+  const freight = [loc('LO', 'SKPT', { departure: '1002' }), loc('LT', 'LEEDS', { arrival: '1040' })];
+  const file = [sch('B1', '2H45', run('1000', '1010', '1030', '3')), sch('B2', '2H47', run('1030', '1040', '1100', '2')), sch('B3', '2H49', run('1100', '1110', '1130', '')), sch('B4', '6M11', freight), sch('B5', '2H51', run('1015', '1025', '1045', '1'))].join('\n');
+  const { all } = await readSchedules(Readable.from([gzipSync(file)]), ['2026-12-19']);
+  sched.all = all; _index();
+  const ten = Date.UTC(2026, 11, 19, 10, 0), station = { crs: 'SKI', name: 'Skipton' };
+  const planned = departuresFrom('SKI', ten - 90 * 60e3, ten + 3 * 3600e3);
+  assert.deepEqual(planned.map((p) => p.uid), ['B1', 'B5', 'B2', 'B3'], 'the freight train is not advertised');
+  assert.deepEqual(planned[0].calls.map((c) => [c.name, c.crs]), [['Keighley', 'KEI'], ['Leeds', 'LDS']]);
+  assert.equal(planned[0].due, ten, 'the advertised time, not the working one half a minute later');
+  const start = planned[0].start;
+  const live = { connected: true, cancelled: new Set(['B2']), by: new Map([
+    ['B1', [{ late: 0, at: 1, start, seenAt: ten }]],                         // already at Keighley: gone
+    ['B5', [{ late: 7, at: 0, start: planned[1].start, seenAt: ten }]],       // at Skipton, 7 late
+  ]) };
+  const b = timetableBoard({ station, rows: 6 }, ten + 2 * 60e3, planned, live);
+  assert.equal(b.source, 'timetable'); assert.equal(b.sample, false);
+  assert.deepEqual(b.services.map((s) => [s.due, s.expected, s.status, s.platform, s.destination]), [['10:15', '10:22', 'late', '1', 'Leeds'], ['10:30', 'Cancelled', 'cancelled', '2', 'Leeds'], ['11:00', 'On time', 'ontime', '', 'Leeds']]);
+  assert.deepEqual(b.services[0].calls.map((c) => c.time), ['10:32', '10:52'], 'calling times move with the lateness');
+  assert.equal(timetableBoard({ station, destination: { crs: 'KEI', name: 'Keighley' }, rows: 6 }, ten, planned, live).services.length, 3);
+  assert.equal(timetableBoard({ station, destination: { crs: 'YRK', name: 'York' }, rows: 6 }, ten, planned, live).services.length, 0);
+  assert.equal(departuresFrom('ZZZ', ten, ten + 1), null);
+});

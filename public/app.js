@@ -98,7 +98,7 @@ function tick() {
     $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-power').hidden = view !== 'power'; $('view-custom').hidden = !custom;
     $('credit').textContent = view === 'grid' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO Carbon Intensity (CC BY 4.0) and embedded wind · Sheffield Solar PV_Live · Open-Meteo'
       : view === 'power' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO (Open Data Licence, CC BY 4.0) · Power Station Dictionary (MIT) · Open-Meteo'
-      : view === 'trains' || view === 'follow' || view === 'steam' ? 'Powered by National Rail Enquiries · Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
+      : view === 'trains' || view === 'follow' || view === 'steam' ? (boardData?.source === 'timetable' ? '' : 'Powered by National Rail Enquiries · ') + 'Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
     if (view === 'trains') { loadTrains(); loadRail(); }
     if (view === 'follow') loadFollow();
     if (view === 'steam') loadSteam();
@@ -239,10 +239,11 @@ function sampleNote() {
 async function loadTrains() {
   if (!config || shown !== 'trains') return;
   $('stn').textContent = config.station.name;
-  $('stn-sub').textContent = config.destination ? `Trains to ${config.destination.name}` : 'Departures';
   let b; try { b = await track('trains', getJson('api/trains')); } catch { return; }
   boardData = b;
   $('stn').textContent = b.station?.name || config.station.name;
+  // Made from the timetable rather than National Rail's own board: said so, as its times are less sure.
+  $('stn-sub').textContent = (config.destination ? `Trains to ${config.destination.name}` : 'Departures') + (b.source === 'timetable' ? (b.liveDelays ? ' · timetable + live delays' : ' · timetable only') : '');
   boardSample = !!b.sample; sampleNote();
   const rows = $('rows');
   rows.style.setProperty('--flap', `${Math.min(1.36, 8.2 / b.services.length).toFixed(2)}rem`); // more rows, smaller tiles

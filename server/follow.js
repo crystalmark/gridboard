@@ -51,7 +51,8 @@ export async function followSnapshot(config, now = Date.now()) {
   const id = `${f.from.crs}>${f.to.crs}`;
   if (memory.id !== id) { memory.id = id; memory.trains.clear(); }
   // Sample trains include ones that left in the last while, so there is always one on the move to look at.
-  const board = secret('RAIL_API_KEY') ? await departures({ station: f.from, destination: f.to, rows: 4 }) : sampleBoard(f.from, 6, new Date(now - 40 * 60e3), f.to);
+  let board = await departures({ station: f.from, destination: f.to, rows: 4 });
+  if (board.sample) board = sampleBoard(f.from, 6, new Date(now - 40 * 60e3), f.to);
   for (const s of board.services) { const j = journey(s, f.from, f.to, now); if (j && now < j.calls.at(-1).t + 90_000) memory.trains.set(j.key, j); } // fresher times replace remembered ones
   for (const [k, j] of memory.trains) if (now > j.calls.at(-1).t + 90_000) memory.trains.delete(k);                // arrived a while ago
   const trains = [...memory.trains.values()].sort((a, b) => a.calls[0].t - b.calls[0].t);

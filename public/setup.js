@@ -101,7 +101,7 @@ function drawDone() {
   const li = (ok, yes, no) => `<li>${ok ? '✓ ' + yes : '○ ' + no}</li>`;
   $('done-list').innerHTML = li(wifi?.connected, `Wifi: ${wifi?.ssid ? esc(wifi.ssid) : 'connected'}`, 'Wifi: not connected')
     + '<li>✓ Power grid: ready</li>'
-    + li(setup?.departures, 'Departures: ready', 'Departures: rail key required')
+    + li(setup?.departures || setup?.map, setup?.departures ? 'Departures: ready' : 'Departures: from the timetable · rail key adds platform changes', 'Departures: rail key required')
     + li(setup?.map, 'Train map: ready', 'Train map: Network Rail account required');
   $('done-claude').innerHTML = setup?.claude?.key ? `Claude extension: address <code>${esc(setup.claude.address)}</code> and key <code>${esc(setup.claude.key)}</code>` : '';
   show('setup-done');
