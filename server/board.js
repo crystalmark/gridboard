@@ -10,6 +10,8 @@ import { liveByUid, operatorName } from './national.js';
 
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const hhmm = (ms) => clock.format(ms);
+// 4, 12M or A. At small stations the timetable may name the track instead (DPL, URL, SGL): no use to a passenger.
+const PLATFORM = /^(\d{1,2}[A-Z]?|[A-Z])$/;
 
 // → the same shape as normaliseBoard (server/trains.js), with source: 'timetable'; null if no timetable is held.
 export function timetableBoard({ station, destination, rows = 6 }, now = Date.now(), planned = departuresFrom(station.crs, now - 90 * 60e3, now + 3 * 3600e3), live = liveByUid()) {
@@ -29,7 +31,7 @@ export function timetableBoard({ station, destination, rows = 6 }, now = Date.no
     services.push({
       due: hhmm(p.due), expected: cancelled ? 'Cancelled' : late >= 1 || running ? hhmm(Math.max(expected, running ? now + 60e3 : 0)) : 'On time',
       status: cancelled ? 'cancelled' : late >= 1 || running ? 'late' : 'ontime',
-      destination: p.calls.at(-1).name, platform: p.platform, operator: operatorName(p.atoc), coaches: null, reason: '',
+      destination: p.calls.at(-1).name, platform: PLATFORM.test(p.platform) ? p.platform : '', operator: operatorName(p.atoc), coaches: null, reason: '',
       calls: p.calls.map((c) => ({ name: c.name, crs: c.crs, time: hhmm(c.t + (cancelled ? 0 : late * 60e3)) })),
     });
     if (services.length >= rows) break;
