@@ -28,6 +28,7 @@ A custom view is ONE self-contained HTML document (inline CSS and JavaScript, no
 
 ## The screen
 - 1280×720 touch screen, which its owner may turn to portrait (720×1280): lay out with flexible CSS (flex, grid, vw/vh, @media (orientation: portrait)) so it works both ways. It is viewed from about a metre away by someone aged 80: large type (body text 28px or more, key figures 80px+), strong contrast, nothing fiddly. The frame gets about 1280×650 in landscape, 720×1210 in portrait.
+- Never colour alone: a state shown by colour (late, off, high) also gets a word or a different shape, as the built-in views do.
 - Use the whole frame, no scrolling. Set html,body { margin:0; height:100%; overflow:hidden }.
 - Follow the theme: the frame is loaded with ?theme=dark|light|amber&accent=%23rrggbb in its address. Dark background #0b1220, text #e8eef7; light background #f4f1ea, text #1b2430; amber is #ffb000 on #0a0a0a.
 - It runs for weeks without a reload: refresh data on a timer (setInterval), never rely on a page reload, and survive a failed fetch by keeping the last good data on screen.

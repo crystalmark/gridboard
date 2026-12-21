@@ -50,7 +50,7 @@
       <div class="card g-deck" id="g-deck">
         <div class="g-deck-head"><h2 id="g-title"></h2><div id="g-dots"></div></div>
         <div class="g-page" data-page="history">
-          <svg id="history" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+          <div class="hist"><svg id="history" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg><div id="history-names"></div></div>
           <div id="history-x" class="axis"></div>
         </div>
         <div class="g-page" data-page="producers" hidden>
@@ -68,7 +68,7 @@
     <div class="t-map card">
       <div id="disruption" hidden><b></b><span></span></div>
       <canvas id="map"></canvas><canvas id="map-dots"></canvas>
-      <div class="legend"><i style="background:#3ddc84"></i>On time <i style="background:#ffb648"></i>5+ <i style="background:#ff5d5d"></i>15+ min late <i style="background:#b18cff"></i>Freight</div>
+      <div class="legend"><i class="sh-circle" style="background:#3ddc84"></i>On time <i class="sh-diamond" style="background:#ffb648"></i>5+ <i class="sh-triangle" style="background:#ff5d5d"></i>15+ min late <i class="sh-square" style="background:#b18cff"></i>Freight</div>
       <button id="map-area" class="map-btn"></button>
       <div class="zoom" id="t-zoom"><button id="t-in" aria-label="Zoom in">+</button><button id="t-out" aria-label="Zoom out">−</button></div>
     </div>
@@ -97,7 +97,7 @@
     <div class="t-map card">
       <canvas id="pmap"></canvas>
       <canvas id="psky"></canvas>
-      <div class="p-key"><button data-f="gas"><i class="sq" style="background:var(--gas)"></i>Gas</button><button data-f="nuclear"><i class="sq" style="background:var(--nuclear)"></i>Nuclear</button><button data-f="biomass"><i class="sq" style="background:var(--biomass)"></i>Biomass</button><button data-f="hydro"><i class="sq" style="background:var(--hydro)"></i>Hydro</button><button data-f="storage"><i class="sq" style="background:var(--storage)"></i>Pumped</button><button data-f="battery"><i class="sq" style="background:var(--battery)"></i>Battery</button><button data-f="wind"><i class="dot" style="background:var(--wind)"></i>Wind</button><button data-f="cut"><i class="ring"></i>Curtailed</button></div>
+      <div class="p-key"><button data-f="gas"><i class="sq sh-square" style="background:var(--gas)"></i>Gas</button><button data-f="nuclear"><i class="sq sh-circle" style="background:var(--nuclear)"></i>Nuclear</button><button data-f="biomass"><i class="sq sh-triangle" style="background:var(--biomass)"></i>Biomass</button><button data-f="hydro"><i class="sq sh-diamond" style="background:var(--hydro)"></i>Hydro</button><button data-f="storage"><i class="sq sh-down" style="background:var(--storage)"></i>Pumped</button><button data-f="battery"><i class="sq sh-hexagon" style="background:var(--battery)"></i>Battery</button><button data-f="wind"><i class="dot" style="background:var(--wind)"></i>Wind</button><button data-f="cut"><i class="ring"></i>Curtailed</button></div>
       <div id="p-zoom" class="zoom"><button id="p-in" aria-label="Zoom in">+</button><button id="p-out" aria-label="Zoom out">−</button></div>
     </div>
     <div class="t-side">

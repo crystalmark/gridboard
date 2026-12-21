@@ -334,3 +334,16 @@ h2, #status { font-size:calc(1rem * var(--s)); } #weather { font-size:calc(1.1re
 
 /* Night dimming where there is no backlight to turn down: a dark sheet over everything, which lets touches through */
 #dim { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; z-index:1000; transition:opacity 2s; }
+
+/* Shape as well as colour (see SHAPES in app.js): the same marks in the keys and lists as on the maps */
+.sh-circle { border-radius:50% !important; } .sh-square { border-radius:.12rem !important; }
+.sh-diamond { border-radius:0 !important; clip-path:polygon(50% 0, 100% 50%, 50% 100%, 0 50%); transform:scale(1.25); }
+.sh-triangle { border-radius:0 !important; clip-path:polygon(50% 0, 100% 100%, 0 100%); transform:scale(1.2); }
+.sh-down { border-radius:0 !important; clip-path:polygon(0 0, 100% 0, 50% 100%); transform:scale(1.2); }
+.sh-hexagon { border-radius:0 !important; clip-path:polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); transform:scale(1.2); }
+.legend i { width:.75rem; height:.75rem; }
+.p-row small { color:var(--dim); font-size:.85em; margin-left:.3rem; }
+/* The 24-hour chart's bands, named on the chart */
+.hist { position:relative; flex:1; min-height:0; display:flex; }
+#history-names { position:absolute; inset:0; pointer-events:none; }
+#history-names span { position:absolute; transform:translate(-50%, -50%); font-weight:650; font-size:calc(1rem * var(--s)); color:#0b1220; white-space:nowrap; }

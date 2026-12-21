@@ -160,7 +160,8 @@ async function loadGrid() {
     const wide = m.pct >= 9, mid = m.pct >= 3.5;
     return `<div class="seg${wide ? '' : ' mid'}" data-fuel="${esc(m.key)}" style="flex:${m.mw} 1 0"><i style="background:var(--${m.key}, var(--text))">${wide ? `${esc(m.label.replace('Pumped storage', 'Pumped'))} ${m.pct.toFixed(0)}%` : mid ? `${m.pct.toFixed(0)}%` : ''}</i><small>${!wide && mid ? esc(m.label.replace('Pumped storage', 'Pumped')) : ''}</small></div>`;
   }).join('');
-  $('g-note').textContent = g.totalMw ? [`${g1(made)} GW generated`, `${g1(imp)} GW import`, exp > 20 ? `${g1(exp)} GW export` : '', g.embeddedWindMw ? `wind incl. ${g1(g.embeddedWindMw)} GW embedded (NESO est.)` : ''].filter(Boolean).join(' · ') : '';
+  const slim = g.mix.filter((m) => m.mw > 0 && m.pct < 3.5).sort((a, b) => b.mw - a.mw).map((m) => `${m.label.replace('Pumped storage', 'Pumped')} ${m.pct < 0.5 ? '<1' : m.pct.toFixed(0)}%`).join(', ');
+  $('g-note').textContent = g.totalMw ? [slim ? `Also ${slim}` : '', `${g1(imp)} GW import`, exp > 20 ? `${g1(exp)} GW export` : '', g.embeddedWindMw ? `wind incl. ${g1(g.embeddedWindMw)} GW embedded (NESO est.)` : ''].filter(Boolean).join(' · ') : '';
   if (config.panels.producers !== false) getJson('api/power').then((p) => { power = p; drawProducers(); }, () => {});
   const chip = (id, idx) => { $(id).textContent = idx || ''; $(id).className = 'chip ' + String(idx || '').replace(/\s/g, ''); };
   const n = g.carbon.national, r = g.carbon.region;
@@ -175,6 +176,7 @@ async function loadGrid() {
   $('weather').textContent = w && config.panels.weather !== false ? `${w.place}: ${Math.round(w.tempC)}°C · ${WMO[w.code] || ''} · wind ${Math.round(w.windMph)} mph ${COMPASS[Math.round(w.windDeg / 45) % 8]}` : '';
   drawHistory(g.history);
 }
+const bandBase = (h, k, i) => FUEL_ORDER.slice(0, FUEL_ORDER.indexOf(k)).reduce((t, f) => t + (h[i][f] || 0), 0);
 function drawHistory(h) {
   const svg = $('history'); if (h.length < 2) { svg.innerHTML = ''; return; }
   const W = 1000, H = 300, max = Math.max(...h.map((p) => FUEL_ORDER.reduce((s, k) => s + (p[k] || 0), 0))) * 1.03;
@@ -186,6 +188,15 @@ function drawHistory(h) {
     topLine.forEach((v, i) => { base[i] = v; });
   }
   svg.innerHTML = out;
+  // Named where the band is thick enough to hold the word, at the point along the day where it is thickest.
+  const names = Object.fromEntries((gridData?.mix || []).map((m) => [m.key, m.label.replace('Pumped storage', 'Pumped')]));
+  let marks = '';
+  for (const k of FUEL_ORDER) {
+    let best = -1, thick = 0;
+    for (let i = Math.round(h.length * 0.04); i < h.length * 0.9; i++) { const v = h[i][k] || 0; if (v > thick) { thick = v; best = i; } }
+    if (best >= 0 && thick / max > 0.085) marks += `<span style="left:${((best / (h.length - 1)) * 100).toFixed(1)}%;top:${(100 - ((bandBase(h, k, best) + thick / 2) / max) * 100).toFixed(1)}%">${esc(names[k] || cap1(k))}</span>`;
+  }
+  $('history-names').innerHTML = marks;
   const t = (p) => clockFmt.format(new Date(p.t));
   $('history-x').innerHTML = [0, .25, .5, .75, 1].map((f) => `<span>${f === 1 ? 'now' : t(h[Math.round(f * (h.length - 1))])}</span>`).join('');
 }
@@ -320,6 +331,19 @@ function drawTiles(c, cv, mid, kx, ky, w, h) {
   return true;
 }
 const where = {}; // for each map, how places turn into points on the screen: used to work out what a finger landed on
+// Shape as well as colour, so nothing on a map is told apart by colour alone. Each is drawn to look the same size.
+const SHAPES = { circle: 0, diamond: 4, triangle: 3, square: 4, down: 3, hexagon: 6 };
+function shapePath(c, shape, x, y, r) {
+  c.beginPath();
+  if (shape === 'circle' || !(shape in SHAPES)) { c.arc(x, y, r, 0, 7); return; }
+  const n = SHAPES[shape], R = r * (n === 3 ? 1.45 : shape === 'square' ? 1.3 : 1.25);
+  const turn = shape === 'square' ? Math.PI / 4 : shape === 'down' ? Math.PI / 2 : shape === 'hexagon' ? 0 : -Math.PI / 2;
+  const cy = n === 3 ? y + (shape === 'down' ? -1 : 1) * R * 0.2 : y; // a triangle's middle sits low of its points
+  for (let i = 0; i < n; i++) { const a = turn + (i * 2 * Math.PI) / n; c[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * R, cy + Math.sin(a) * R); }
+  c.closePath();
+}
+const TRAIN_SHAPE = ['circle', 'diamond', 'triangle', 'square', 'circle', 'circle']; // on time, 5+ late, 15+ late, freight, –, special (ringed)
+const FUEL_SHAPE = { gas: 'square', nuclear: 'circle', biomass: 'triangle', hydro: 'diamond', storage: 'down', battery: 'hexagon', other: 'square' };
 const DOT = ['#3ddc84', '#ffb648', '#ff5d5d', '#b18cff', '#ff5d5d', '#ffc928']; // the last is a steam or special train
 // The train map's own + and −: closer in on what is in the middle, back out again by itself after a pause.
 let tzoom = 1, tzoomBack = null;
@@ -384,8 +408,8 @@ const sprites = new Map();
 function sprite(code, r, dpr) {
   const key = `${code}|${r.toFixed(2)}|${dpr}`; if (sprites.has(key)) return sprites.get(key);
   if (sprites.size > 40) sprites.clear();
-  const half = Math.ceil(r * 2.6), cv = document.createElement('canvas'); cv.width = cv.height = Math.ceil(half * 2 * dpr);
-  const c = cv.getContext('2d'); c.scale(dpr, dpr); c.fillStyle = c.shadowColor = DOT[code]; c.shadowBlur = r * 1.5; c.beginPath(); c.arc(half, half, r, 0, 7); c.fill();
+  const half = Math.ceil(r * 3), cv = document.createElement('canvas'); cv.width = cv.height = Math.ceil(half * 2 * dpr);
+  const c = cv.getContext('2d'); c.scale(dpr, dpr); c.fillStyle = c.shadowColor = DOT[code]; c.shadowBlur = r * 1.5; shapePath(c, TRAIN_SHAPE[code], half, half, r); c.fill();
   sprites.set(key, { cv, half }); return sprites.get(key);
 }
 function drawDots() {
@@ -520,8 +544,10 @@ function drawFollow() {
   c.globalAlpha = 1; c.textBaseline = 'middle';
   t.calls.forEach((s, i) => {
     const x = X(s.lon), y = Y(s.lat); if (x < -50 || x > w + 50 || y < 0 || y > h) return;
-    c.fillStyle = css('--card'); c.strokeStyle = i < p.next ? css('--good') : i === p.next ? css('--warn') : css('--text'); c.lineWidth = 3 * u;
-    c.beginPath(); c.arc(x, y, (far ? 5 : 7) * (s.stop === false ? 0.6 : 1) * u, 0, 7); c.fill(); c.stroke();
+    const done = i < p.next, nextUp = i === p.next, rr = (far ? 5 : 7) * (s.stop === false ? 0.6 : 1) * u;
+    c.fillStyle = done ? css('--good') : css('--card'); c.strokeStyle = done ? css('--good') : nextUp ? css('--warn') : css('--text'); c.lineWidth = 3 * u;
+    c.beginPath(); c.arc(x, y, rr, 0, 7); c.fill(); c.stroke();
+    if (nextUp) { c.lineWidth = 1.5 * u; c.beginPath(); c.arc(x, y, rr + 5 * u, 0, 7); c.stroke(); }
     labels.push({ px: x, py: y, x: x + 12 * u, y: y + 8 * u, name: s.name, small: s.stop === false && i !== p.next, rank: i === p.next ? 0 : (s.stop === false ? 100 : 0) + Math.abs(i - p.next) });
   });
   // Names go on after the dots: the next stop first, then the other stops, then other stations from the middle
@@ -888,7 +914,7 @@ function drawPowerSide() {
   const picked = [...pOnly].map((k) => (k === 'cut' ? 'Curtailed' : FUEL_NAME[k])).join(' + ');
   $('p-summary').innerHTML = `<b>${on.length}</b> ${picked ? esc(picked) + ' ' : ''}sites generating · <b>${pw(on.reduce((s, p) => s + p.mw, 0))}</b><br>Wind <b>${pw(wind)}</b>${power.curtailedMw ? ` · curtailed <b style="color:${CUT}">${pw(power.curtailedMw)}</b>` : ''}`;
   for (const b of document.querySelectorAll('.p-key [data-f]')) b.classList.toggle('off', pOnly.size > 0 && !pOnly.has(b.dataset.f));
-  $('p-list').innerHTML = on.slice(0, 9).map((p) => `<button class="p-row" data-i="${p.i}"><i style="background:var(--${p.fuel})"></i><span>${esc(p.name)}</span><b>${pw(p.mw)}</b></button>`).join('') || '<p class="dim">None generating</p>';
+  $('p-list').innerHTML = on.slice(0, 9).map((p) => `<button class="p-row" data-i="${p.i}"><i class="sh-${FUEL_SHAPE[p.fuel] || (p.fuel === 'wind' ? 'circle' : 'square')}" style="background:var(--${p.fuel})"></i><span>${esc(p.name)} <small>${esc(FUEL_NAME[p.fuel] || '')}</small></span><b>${pw(p.mw)}</b></button>`).join('') || '<p class="dim">None generating</p>';
 }
 function drawPower() {
   const cv = $('pmap'); if (!power || !outlines || shown !== 'power') return;
@@ -943,7 +969,7 @@ function drawPower() {
       for (let b = 0; b < 3; b++) { const a = -Math.PI / 2 + (b * 2 * Math.PI) / 3; c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * s * 1.15, y + Math.sin(a) * s * 1.15); c.stroke(); }
     } else {
       c.globalAlpha = on ? 0.95 : 0.55; c.fillStyle = col; c.strokeStyle = col; c.lineWidth = 1.4 * u;
-      c.beginPath(); c.roundRect(x - s, y - s, 2 * s, 2 * s, s * 0.3); if (on) c.fill(); else c.stroke();
+      shapePath(c, FUEL_SHAPE[p.fuel] || 'square', x, y, s); if (on) c.fill(); else c.stroke();
       if (on) { c.strokeStyle = css('--bg'); c.lineWidth = 1 * u; c.stroke(); }
     }
     c.globalAlpha = 1;

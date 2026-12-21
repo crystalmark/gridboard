@@ -73,6 +73,8 @@ Feeds fail. Keep the last good answer, mark it stale, and never let one source's
 - Touch targets at least 48 px. Nothing depends on hover, long-press or a keyboard.
 - It must work in landscape and portrait, and in the dark, light and amber themes.
 - Never show made-up data as real: samples are labelled as samples.
+- Never colour alone: anything told apart by colour also differs in shape or carries a word (`shapePath` in
+  `public/app.js` has the marks already in use).
 
 ## Do not
 
