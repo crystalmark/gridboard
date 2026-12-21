@@ -483,6 +483,8 @@ test('Europe: each source read, one figure per border, live over old, arrows the
   assert.deepEqual(flows.map((f) => [f.from, f.to, f.mw]), [['dk', 'de', 580], ['cz', 'de', -2000]]);
   const nordic = parseNordic({ MeasuredAt: now, ProductionData: [{ countryCode: null }, { countryCode: 'DK', value: '2 397' }], ConsumptionData: [{ countryCode: 'DK', value: '4 969' }], NetExchangeData: [{ countryCode: 'DK', value: '2 571' }] });
   assert.deepEqual(nordic.get('dk'), { at: now, genMw: 2397, demandMw: 4969, netMw: 2571 });
+  const reading = (gen, hydro) => parseNordic({ MeasuredAt: now, ProductionData: [{ countryCode: 'NO', value: gen }], ConsumptionData: [{ countryCode: 'NO', value: '18 324' }], NetExchangeData: [], HydroData: [{ countryCode: 'NO', value: hydro }] }).size;
+  assert.deepEqual([reading('19 010', '18 500'), reading('1 231', '1 200'), reading('12 000', '18 500')], [1, 0, 0], 'a broken reading is dropped');
   const danish = parseDanish({ Minutes1UTC: '2026-12-21T20:59:00', Exchange_Sum: 1, Exchange_DK1_DK2: 5, Exchange_DK1_DE: -700, Exchange_DK2_DE: -159, Exchange_Bornholm_SE: 15 });
   assert.deepEqual(danish.map((f) => [f.from, f.mw]), [['de', -859], ['se', 15]]);
   const gb = britain({ totalMw: 40000, exportsMw: 0, dataAt: ago(0), mix: [{ key: 'gas', mw: 37000 }, { key: 'imports', mw: 3000 }], interconnectors: [{ country: 'France', mw: 3000 }] });
@@ -501,8 +503,45 @@ test('Europe: each source read, one figure per border, live over old, arrows the
 });
 
 test('every built-in view is in the menu once, with a name', async () => {
-  const { MENU, VIEWS, VIEW_NAMES, menuPlace } = await import('../public/shared.js');
-  assert.deepEqual(MENU.flatMap((g) => g.regions.flatMap((r) => r.views)).sort(), [...VIEWS].sort());
-  for (const v of VIEWS) assert.ok(VIEW_NAMES[v] && menuPlace(v));
-  assert.equal(menuPlace('tides'), null);
+  const { MENU, VIEWS, VIEW_NAMES } = await import('../public/shared.js');
+  assert.deepEqual(MENU.flatMap((g) => g.views).sort(), [...VIEWS].sort());
+  for (const v of VIEWS) assert.ok(VIEW_NAMES[v]);
+  for (const g of MENU) assert.ok(g.views.includes(g.first));
+});
+test('a border that has not reported yet is not taken for an idle one', async () => {
+  const { parseFlows } = await import('../server/europe.js'), at = (i) => new Date(Date.UTC(2026, 11, 21, 6) + i * 15 * 60e3).toISOString();
+  const run = (v) => parseFlows('fr', { unit: 'GW', series: [{ id: 'x', name: 'Italy' }], data: v.map((x, i) => ({ timestamp: at(i), values: { x } })) })[0];
+  const late = run([-3, -3.4, 0, 0]); assert.equal(late.mw, -3400); assert.equal(late.at, Date.parse(at(1)));
+  assert.equal(run([-3, ...Array(12).fill(0)]).mw, 0); assert.equal(run([0, 0, 0]).mw, 0); assert.equal(run([-3, 1.2]).mw, 1200);
+});
+test('a country Grid: its own mix with net imports, carbon, 24 hours, and which mains frequency it shares', async () => {
+  const { parsePower, gridOf, combine, zoneOf, thin, gramsOf } = await import('../server/europe.js');
+  const now = Date.UTC(2026, 11, 21, 21), names = ['Fossil gas', 'Wind onshore', 'Solar', 'Load', 'Cross border electricity trading', 'Renewable share of load'];
+  const j = { series: names.map((name, i) => ({ id: 's' + i, name })), data: Array.from({ length: 112 }, (_, i) => ({ timestamp: new Date(now - (28 - i / 4) * 3600e3).toISOString(), values: { s0: 3000, s1: 1000 + i, s2: 0, s3: 5000, s4: i % 2 ? 900 : -50, s5: 20 } })) };
+  const p = parsePower(j); assert.ok(p.history.length >= 47 && p.history.length <= 49 && p.history.at(-1).t - p.history[0].t <= 24 * 3600e3); assert.ok(p.history.every((h) => !('solar' in h) && h.gas === 3000));
+  const snap = combine({ power: new Map([['es', p]]), flows: [{ from: 'fr', to: 'es', mw: 800, at: now - 3600e3 }] }, now), g = gridOf('es', snap, p, null);
+  assert.equal(g.demandMw, 5000); assert.ok(g.scheduled && g.netMw === 900); assert.equal(g.mix.find((m) => m.key === 'imports').mw, 900); assert.ok(Math.abs(g.mix.reduce((s, m) => s + m.pct, 0) - 100) < 1e-6);
+  const live = gridOf('es', { ...snap, countries: snap.countries.map((c) => (c.code === 'es' ? { ...c, at: now + 3600e3, live: true, netMw: -700 } : c)) }, p, null);
+  assert.ok(live.netMw === -700 && !live.scheduled && live.mix.find((m) => m.key === 'imports').mw === 900);
+  assert.deepEqual(g.interconnectors.map((i) => [i.country, i.mw]), [['France', 800]]);
+  assert.equal(g.carbon.national.estimate, Math.round((3000 * 394) / 4111)); assert.equal(gramsOf([]), null); assert.equal(gridOf('xx', snap, null, null), null);
+  assert.deepEqual(['fr', 'ee', 'no', 'ie', 'gb', 'zz'].map(zoneOf), ['continental', 'continental', 'nordic', null, null, null]);
+  const { joinHz } = await import('../server/europe.js'), hz = (a, n) => Array.from({ length: n }, (_, i) => ({ t: 1e9 + (a + i) * 1000, hz: 50 }));
+  const one = joinHz([], hz(0, 61), 0), two = joinHz(one, hz(40, 61), 0); assert.ok(two.length > one.length && two.every((p, i) => !i || p.t > two[i - 1].t)); assert.equal(joinHz(two, hz(900, 61), 0)[0].t, 1e9 + 900e3);
+  assert.deepEqual(thin([{ t: 0, hz: 50 }, { t: 1, hz: 50 }, { t: 15e3, hz: 0 }, { t: 16e3, hz: 50.01 }, { t: 17e3, hz: 49.99 }].map((x) => ({ ...x, t: x.t + 1e6 }))).map((x) => x.hz), [50, 50.01, 49.99]);
+});
+test('the country shown is a code, and Britain has its own screens', () => {
+  assert.equal(mergeConfig(DEFAULT_CONFIG, { view: 'country', country: 'es' }).config.country, 'es');
+  for (const bad of ['gb', 'Spain', '', 7]) assert.ok(mergeConfig(DEFAULT_CONFIG, { country: bad }).error);
+});
+test('globe: a tap finds the place that was drawn there, and night falls on the right side', async () => {
+  const { turner, placeAt, direction, sunAt, prepWorld } = await import('../public/globe.js');
+  for (const cam of [{ lat: 28, lon: 10 }, { lat: -40, lon: 175 }]) for (const [lat, lon] of [[51.5, -0.1], [48.9, 2.4], [-33.9, 151.2], [-41, 174]]) {
+    const v = turner(cam)(...direction(lat, lon), [0, 0, 0]); if (v[2] < 0.05) continue;
+    const p = placeAt(cam, v[0], v[1]); assert.ok(Math.abs(p.lat - lat) < 1e-6 && Math.abs(((p.lon - lon + 540) % 360) - 180) < 1e-6, `${lat},${lon}`);
+  }
+  assert.equal(placeAt({ lat: 0, lon: 0 }, 0.9, 0.9), null);
+  const noon = sunAt(Date.UTC(2026, 11, 21, 12)), june = sunAt(Date.UTC(2026, 5, 21, 0));
+  assert.ok(Math.abs(noon.lat + 23.4) < 0.2 && Math.abs(noon.lon) < 1.5, 'midwinter noon at Greenwich'); assert.ok(Math.abs(june.lat - 23.4) < 0.2 && Math.abs(june.lon) > 178, 'midsummer midnight');
+  const [w] = prepWorld([{ id: 'x', name: 'X', rings: [[0, 0, 0, 10, 10, 10, 10, 0]] }]); assert.ok(w.rings[0].reach > 0.1 && w.rings[0].reach < 0.2);
 });

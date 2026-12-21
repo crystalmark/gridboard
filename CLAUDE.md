@@ -51,6 +51,7 @@ Aged 80, not a programmer, and looking at the display from a metre away. So:
 | `server/store.js` | Settings with undo, and custom views with their earlier versions |
 | `server/access.js`, `wifi.js`, `secrets.js` | Allowing a computer in, wifi, the rail logins |
 | `public/index.html`, `app.js`, `style.css` | The screen itself |
+| `public/globe.js` | Drawing the globe. To add a region: a feed like `server/europe.js`, then give it a `view` in `REGIONS` (`public/app.js`) |
 | `public/setup.js` | First-run and wifi setup, with its on-screen keyboard |
 | `public/shared.js` | Settings defaults and validation, used by both sides |
 | `/var/lib/gridboard` | Settings, custom views, saved logins. Not part of the program; a restore never touches it |

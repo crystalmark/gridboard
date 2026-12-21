@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore, useHome } from './store.js';
 import { gridSnapshot, frequency } from './sources.js';
 import { powerSnapshot, plantDetail, REGIONS } from './power.js';
-import { europeSnapshot, startEurope } from './europe.js';
+import { europeSnapshot, startEurope, countryGrid, countryFrequency } from './europe.js';
 import { departures } from './trains.js';
 import { findStation } from './stations.js';
 import { handleMcp } from './mcp.js';
@@ -47,7 +47,7 @@ startNational(DATA);
 startSchedule(DATA);
 useSchedules(findSchedule);
 startEurope();
-const EUROPE_LAND = readFileSync(path.join(ROOT, 'server', 'data', 'europe.json'));
+const EUROPE_LAND = readFileSync(path.join(ROOT, 'server', 'data', 'europe.json')), WORLD_LAND = readFileSync(path.join(ROOT, 'server', 'data', 'world.json'));
 keepScreenTurned(() => store.get().config.orientation);
 // Night dimming: a touch on the dimmed screen brings it up to full for two minutes.
 let awakeUntil = 0;
@@ -76,7 +76,7 @@ const device = {
     const age = Math.round((Date.now() - seen.at) / 1000);
     if (!seen.at || age > 60) return { on: false, view: null, summary: seen.at ? `not heard from for ${age} seconds: it may be off or restarting` : 'not heard from since the display started' };
     const current = seen.version === version;
-    return { on: true, view: seen.view, upToDate: current, summary: `on, showing "${seen.view}"${current ? ', up to date with the latest settings' : ', about to pick up the latest settings'}` };
+    return { on: true, view: seen.view, country: seen.country, upToDate: current, summary: `on, showing "${seen.view}"${current ? ', up to date with the latest settings' : ', about to pick up the latest settings'}` };
   },
 };
 
@@ -237,7 +237,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'read only' });
     const s = store.get();
     if (p === '/api/config') {
-      if (url.searchParams.has('seen') && fromScreen(req)) Object.assign(seen, { at: Date.now(), version: Number(url.searchParams.get('seen')), view: url.searchParams.get('view') });
+      if (url.searchParams.has('seen') && fromScreen(req)) Object.assign(seen, { at: Date.now(), version: Number(url.searchParams.get('seen')), view: url.searchParams.get('view'), country: url.searchParams.get('country') });
       return json(res, 200, { build: BUILD, version: s.version, config: s.config, customViews: store.listCustom(), ask: fromScreen(req) ? access.ask() : null, backlight: canDim() });
     }
     if (p === '/api/grid') return json(res, 200, await gridSnapshot(s.config));
@@ -245,6 +245,11 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/power') return json(res, 200, await powerSnapshot());
     if (p === '/api/power/regions') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=86400' }); return res.end(JSON.stringify(REGIONS.map((r) => ({ id: r.id, rings: r.rings })))); }
     if (p === '/api/europe') return json(res, 200, await europeSnapshot(s.config));
+    if (p === '/api/europe/grid' || p === '/api/europe/freq') {
+      const code = url.searchParams.get('country') || '', out = /^[a-z]{2}$/.test(code) ? await (p.endsWith('grid') ? countryGrid(code, s.config) : countryFrequency(code)) : null;
+      return out ? json(res, 200, out) : json(res, 404, { error: 'No figures for that country.' });
+    }
+    if (p === '/api/world') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=86400' }); return res.end(WORLD_LAND); }
     if (p === '/api/europe/outlines') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=86400' }); return res.end(EUROPE_LAND); }
     if (p === '/api/power/plant') { const d = await plantDetail(Number(url.searchParams.get('i'))); return d ? json(res, 200, d) : json(res, 404, { error: 'No such station.' }); }
     if (p === '/api/trains') {

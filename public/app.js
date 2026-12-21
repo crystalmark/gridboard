@@ -1,21 +1,23 @@
 // The display. Polls the Pi for settings every 10 s and redraws when they change; draws the grid and trains views
 // from /api/*; keeps the last good data on screen when the network drops.
-import { brightnessAt, VIEW_MAY_READ, MAP_LAYERS, VIEWS, MENU, VIEW_NAMES, menuPlace, THEMES, resolveView, trainAt } from './shared.js';
+import { brightnessAt, VIEW_MAY_READ, MAP_LAYERS, VIEWS, MENU, VIEW_NAMES, THEMES, resolveView, trainAt } from './shared.js';
+import { prepWorld, drawGlobe, turner, placeAt, direction } from './globe.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const getJson = async (u) => { const r = await fetch(u, { cache: 'no-store', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(r.status); return r.json(); };
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const FUEL_ORDER = ['nuclear', 'biomass', 'hydro', 'gas', 'imports', 'storage', 'other', 'wind', 'solar']; // steady at the bottom, weather on top
+const FUEL_ORDER = ['nuclear', 'biomass', 'hydro', 'gas', 'coal', 'imports', 'storage', 'other', 'wind', 'solar']; // steady at the bottom, weather on top
 
 let config = null, version = 0, build = null, customViews = [];
 let shown = null;                 // the view on screen
 let override = null;              // { view, until }: a tap on a tab holds that view for ten minutes
+let wasCountry = null;
 // A reload of the page (the code was updated, or someone pressed refresh) comes back to the screen that was showing,
 // not to the saved view: the screen and how long it was being held are noted every second, and picked up again if
 // the note is under a minute old. Kept for this tab only.
-try { const was = JSON.parse(sessionStorage.getItem('gridboard-screen') || 'null'); if (was?.view && Date.now() - was.at < 60e3) override = { view: was.view, until: Math.max(was.until || 0, Date.now() + 2 * 60e3) }; } catch { /* starts on the saved view */ }
-const noteScreen = () => { try { if (shown) sessionStorage.setItem('gridboard-screen', JSON.stringify({ view: shown, until: override?.until || 0, at: Date.now() })); } catch { /* not remembered */ } };
+try { const was = JSON.parse(sessionStorage.getItem('gridboard-screen') || 'null'); if (was?.view && Date.now() - was.at < 60e3) { override = { view: was.view, until: Math.max(was.until || 0, Date.now() + 2 * 60e3) }; wasCountry = was.country; } } catch { /* starts on the saved view */ }
+const noteScreen = () => { try { if (shown) sessionStorage.setItem('gridboard-screen', JSON.stringify({ view: shown, country, until: override?.until || 0, at: Date.now() })); } catch { /* not remembered */ } };
 const failing = new Set();
 
 function setStatus() { const el = $('status'); el.hidden = !failing.size; el.textContent = failing.has('config') ? 'Reconnecting…' : failing.size ? 'Waiting for fresh data…' : ''; }
@@ -24,12 +26,12 @@ const track = (name, p) => p.then((v) => { failing.delete(name); setStatus(); re
 // Settings ----------------------------------------------------------------------------------------------------------
 async function pollConfig() {
   try {
-    const j = await track('config', getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}`));
+    const j = await track('config', getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}&country=${country}`));
     if (build && j.build !== build) return location.reload(); // the display's software was updated
     build = j.build;
     showAsk(j.ask);
     hasBacklight = !!j.backlight;
-    if (j.version !== version) { config = j.config; customViews = j.customViews; const first = !version; version = j.version; applyConfig(); if (!first) { override = null; tick(); } getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}`).catch(() => {}); } // tell the display's program at once, so Claude's next look is current
+    if (j.version !== version) { config = j.config; customViews = j.customViews; const first = !version; version = j.version; applyConfig(); if (!first) { override = null; if (isAbroad(config.view)) country = config.country; tick(); } getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}&country=${country}`).catch(() => {}); } // tell the display's program at once, so Claude's next look is current
   } catch { /* keep going on what we have */ }
 }
 // "Allow this computer": Claude on the owner's computer has asked to be let in over SSH. Only a tap here answers it.
@@ -58,24 +60,30 @@ function applyConfig() {
   zoomMiles = null;
   tick(); refreshAll();
 }
-// The menu: Power, Trains and any views Claude has added; then, for the group that is up, its region and its screens.
-// A group or region opens at the screen last used in it.
+// The menu: Power, Trains and any views Claude has added; then where you are within it. For Power that is a trail,
+// Globe › Europe › Britain, which works as the way back, and the country's own screens. A group opens at the screen
+// last used in it, and tapping Power a second time goes out to the globe.
+const isAbroad = (v) => v === 'country' || v === 'countrygrid', isGrid = (v) => v === 'grid' || v === 'countrygrid';
 const lastIn = new Map();
 function drawMenu(view) {
-  const place = menuPlace(view), there = (v) => v !== 'follow' || config.follow;
-  if (place) { lastIn.set(place.group, view); lastIn.set(place.region, view); }
-  const open = (x, views) => (there(lastIn.get(x)) && lastIn.get(x)) || views[0];
-  const btn = (label, v, on) => `<button data-view="${esc(v)}" aria-current="${!!on}">${esc(label)}</button>`;
+  const group = MENU.find((g) => g.views.includes(view)), there = (v) => v !== 'follow' || config.follow;
+  if (group) lastIn.set(group, view);
+  const btn = (label, go, on) => `<button data-go="${esc(go)}" aria-current="${!!on}">${esc(label)}</button>`;
   const put = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
-  put($('tabs'), MENU.map((g) => btn(g.label, open(g, g.regions[0].views), g === place?.group)).join('') + customViews.map((v) => btn(v.replace(/-/g, ' '), v, v === view)).join(''));
-  const regions = place?.group.regions || [], views = (place?.region.views || []).filter(there);
-  put($('subtabs'), (regions.length > 1 ? `<div role="group" aria-label="Region">${regions.map((r) => btn(r.label, open(r, r.views), r === place.region)).join('')}</div>` : '')
-    + (views.length > 1 ? `<div role="group" aria-label="Screen">${views.map((v) => btn(VIEW_NAMES[v], v, v === view)).join('')}</div>` : ''));
-  $('subtabs').hidden = !place;
+  put($('tabs'), MENU.map((g) => btn(g.label, (there(lastIn.get(g)) && lastIn.get(g)) || g.first, g === group)).join('') + customViews.map((v) => btn(v.replace(/-/g, ' '), v, v === view)).join(''));
+  if (group?.label === 'Power') {
+    const own = ['grid', 'power'].includes(view) || isAbroad(view), screens = country === 'gb' ? ['grid', 'power'] : ['countrygrid', 'country'];
+    put($('subtabs'), `<div class="trail" role="group" aria-label="Place">${btn('Globe', 'world', view === 'world')}${btn('Europe', 'europe', view === 'europe')}${btn(country === 'gb' || europe ? euName(country) : '…', 'c:' + country, own)}</div>`
+      + (own ? `<div role="group" aria-label="Screen">${screens.map((v) => btn(VIEW_NAMES[v], v, v === view)).join('')}</div>` : ''));
+  } else put($('subtabs'), `<div role="group" aria-label="Screen">${(group?.views || []).filter(there).map((v) => btn(VIEW_NAMES[v], v, v === view)).join('')}</div>`);
+  $('subtabs').hidden = !group;
 }
 for (const id of ['tabs', 'subtabs']) $(id).addEventListener('click', (e) => {
-  const v = e.target.closest('button')?.dataset.view; if (!v) return;
-  override = { view: v, until: Date.now() + 10 * 60e3 }; tick();
+  const go = e.target.closest('button')?.dataset.go; if (!go || gflight || eflight) return;
+  if (go === 'world' || (id === 'tabs' && inPower(go) && inPower(shown))) { if (shown !== 'world') openGlobe(); }
+  else if (go === 'europe') { if (shown !== 'europe') openEurope(); }
+  else if (go.startsWith('c:')) { if (['world', 'europe'].includes(shown)) openCountry(go.slice(2)); }
+  else holdView(go);
 });
 
 // Night dimming --------------------------------------------------------------------------------------------------
@@ -105,18 +113,21 @@ function tick() {
   noteScreen();
   let view = override?.view || resolveView(config);
   if ((!VIEWS.includes(view) && !customViews.includes(view)) || (view === 'follow' && !config.follow)) view = 'grid';
+  if (view === 'grid' || view === 'power') country = 'gb'; else if (isAbroad(view) && country === 'gb') country = config.country;
   if (view !== shown) {
     shown = view; if (!$('sheet').hidden) closeSheet();
     const custom = !VIEWS.includes(view);
-    $('view-grid').hidden = view !== 'grid'; $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-power').hidden = view !== 'power'; $('view-europe').hidden = view !== 'europe'; $('view-custom').hidden = !custom;
+    $('view-grid').hidden = !isGrid(view); $('view-trains').hidden = view !== 'trains'; $('view-follow').hidden = view !== 'follow'; $('view-steam').hidden = view !== 'steam'; $('view-power').hidden = view !== 'power'; $('view-europe').hidden = view !== 'europe'; $('view-world').hidden = view !== 'world'; $('view-country').hidden = view !== 'country'; $('view-custom').hidden = !custom;
     credit();
     if (view === 'trains') { loadTrains(); loadRail(); }
     if (view === 'follow') loadFollow();
     if (view === 'steam') loadSteam();
-    if (view === 'power') loadPower();
-    if (view === 'europe') loadEurope();
-    if (view === 'grid') loadFreq();
+    if (view === 'power') { drawPowerSide(); drawPower(); loadPower(); } // what is known at once, then the latest
+    if (view === 'world') { drawWorldSide(); loadWorld(); }
+    if (view === 'countrygrid') loadEurope(); // for the country's name in the menu
+    if (['world', 'europe', 'country'].includes(view)) { drawEuropeSide(); drawCountrySide(); if (!eflight) drawEurope(); drawEurope('cmap'); loadEurope(); }
   }
+  if (isGrid(view) && gridOn !== country) { gridOn = country; showGrid(); }
   // A custom view always goes into a frame of its own: a frame that has already shown one sandboxed view can come
   // up blank when sent to another address, so a changed view would never be seen.
   let f = $('frame');
@@ -152,45 +163,63 @@ addEventListener('message', async (e) => {
 const gw = (mw) => (mw / 1000).toFixed(mw >= 9950 ? 0 : 1);
 const WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Part cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Fog', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 95: 'Thunder' };
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-let gridData = null, boardData = null;
+// gridOn: whose grid the screen is on. Another country's comes in the same shape as Britain's, with a name.
+let gridData = null, boardData = null, gridOn = '';
+const gridHad = new Map(); // the last figures for each country, shown at once while newer ones are fetched
+function showGrid() {
+  $('hz').textContent = '–'; $('hz-note').textContent = ''; $('hz-dial').innerHTML = $('hz-spark').innerHTML = ''; $('hz-from').textContent = $('hz-to').textContent = '';
+  drawGrid(gridHad.get(gridOn) || { ...(gridOn === 'gb' ? {} : { name: euName(gridOn) }), mix: [], interconnectors: [], history: [], carbon: {}, stale: [], zone: 'wait', waiting: true });
+  showPage(); if (gridOn === 'gb') loadGrid(); else loadAbroad(); loadFreq();
+}
 async function loadGrid() {
   if (!config) return;
   let g; try { g = await track('grid', getJson('api/grid')); } catch { return; }
-  gridData = g;
+  gridHad.set('gb', g);
+  const w = g.weather;
+  $('weather').textContent = w && config.panels.weather !== false ? `${w.place}: ${Math.round(w.tempC)}°C · ${WMO[w.code] || ''} · wind ${Math.round(w.windMph)} mph ${COMPASS[Math.round(w.windDeg / 45) % 8]}` : '';
+  if (!gridOn || gridOn === 'gb') drawGrid(g);
+}
+async function loadAbroad() {
+  if (!config || shown !== 'countrygrid') return;
+  const code = country; let g; try { g = await track('europe', getJson(`api/europe/grid?country=${code}`)); } catch { return; }
+  gridHad.set(code, g); if (gridOn === code) drawGrid(g);
+}
+function drawGrid(g) {
+  gridData = g; const abroad = !!g.name;
+  $('g-freq').hidden = config.panels.frequency === false || (abroad && !g.zone); // no figure is published for Ireland's
   if (g.stale.includes('fuel')) failing.add('grid-stale'); else failing.delete('grid-stale'); setStatus();
-  $('total').textContent = g.totalMw ? (g.totalMw / 1000).toFixed(1) : '–';
+  const demand = abroad ? g.demandMw : g.totalMw;
+  $('total').textContent = demand ? (demand / 1000).toFixed(1) : '–';
   const mw = (k) => g.mix.find((m) => m.key === k)?.mw || 0, pct = (k) => (g.mix.find((m) => m.key === k)?.pct || 0).toFixed(0);
   const flows = g.interconnectors.flatMap((c) => c.links || []), imp = flows.reduce((t, l) => t + Math.max(0, l.mw), 0), exp = flows.reduce((t, l) => t + Math.max(0, -l.mw), 0);
   const made = g.totalMw - mw('imports'), net = imp - exp;
   const g1 = (v) => (v / 1000).toFixed(1);
-  $('g-made').textContent = g.totalMw ? `${g1(made)} GW generated · ${g1(Math.abs(net))} GW net ${net >= 0 ? 'import' : 'export'}` : '';
+  $('g-made').textContent = abroad ? [g.genMw != null ? `${g1(g.genMw)} GW generated` : '', g.netMw != null ? `${g1(Math.abs(g.netMw))} GW ${g.scheduled ? 'scheduled' : 'net'} ${g.netMw >= 0 ? 'import' : 'export'}` : ''].filter(Boolean).join(' · ') || (g.waiting || g.loading ? 'Loading' : 'No data') : g.totalMw ? `${g1(made)} GW generated · ${g1(Math.abs(net))} GW net ${net >= 0 ? 'import' : 'export'}` : '';
   $('g-ws').textContent = g.totalMw ? (((mw('wind') + mw('solar')) / g.totalMw) * 100).toFixed(0) : '–';
-  $('g-ws-sub').textContent = g.totalMw ? `Gas ${pct('gas')}% · Nuclear ${pct('nuclear')}%` : '';
-  $('g-at').textContent = g.dataAt ? `Elexon ${clockFmt.format(new Date(g.dataAt))} · 5 min` : '';
+  $('g-ws-sub').textContent = abroad ? g.mix.filter((m) => !['wind', 'solar', 'imports'].includes(m.key)).slice(0, 2).map((m) => `${m.label} ${m.pct.toFixed(0)}%`).join(' · ') : g.totalMw ? `Gas ${pct('gas')}% · Nuclear ${pct('nuclear')}%` : '';
+  $('g-at').textContent = abroad ? (g.dataAt ? `As at ${ukTime(g.dataAt)} UK time` : '') : g.dataAt ? `Elexon ${clockFmt.format(new Date(g.dataAt))} · 5 min` : '';
   // One bar, a block for each source, largest first: named where there is room, tapped for its detail.
   $('mix').innerHTML = g.mix.filter((m) => m.mw > 0).sort((a, b) => b.mw - a.mw).map((m) => {
     const wide = m.pct >= 9, mid = m.pct >= 3.5;
-    return `<div class="seg${wide ? '' : ' mid'}" data-fuel="${esc(m.key)}" style="flex:${m.mw} 1 0"><i style="background:var(--${m.key}, var(--text))">${wide ? `${esc(m.label.replace('Pumped storage', 'Pumped'))} ${m.pct.toFixed(0)}%` : mid ? `${m.pct.toFixed(0)}%` : ''}</i><small>${!wide && mid ? esc(m.label.replace('Pumped storage', 'Pumped')) : ''}</small></div>`;
+    return `<div class="seg${wide ? '' : ' mid'}" data-fuel="${esc(m.key)}" style="flex:${m.mw} 1 0"><i style="background:var(--${m.key}, var(--text))">${wide ? `${esc(m.label.replace('Pumped storage', 'Pumped').replace(', waste', ''))} ${m.pct.toFixed(0)}%` : mid ? `${m.pct.toFixed(0)}%` : ''}</i><small>${!wide && mid ? esc(m.label.replace('Pumped storage', 'Pumped').replace(', waste', '')) : ''}</small></div>`;
   }).join('');
-  const slim = g.mix.filter((m) => m.mw > 0 && m.pct < 3.5).sort((a, b) => b.mw - a.mw).map((m) => `${m.label.replace('Pumped storage', 'Pumped')} ${m.pct < 0.5 ? '<1' : m.pct.toFixed(0)}%`).join(', ');
-  $('g-note').textContent = g.totalMw ? [slim ? `Also ${slim}` : '', `${g1(imp)} GW import`, exp > 20 ? `${g1(exp)} GW export` : '', g.embeddedWindMw ? `wind incl. ${g1(g.embeddedWindMw)} GW embedded (NESO est.)` : ''].filter(Boolean).join(' · ') : '';
-  if (config.panels.producers !== false) getJson('api/power').then((p) => { power = p; drawProducers(); }, () => {});
+  const slim = g.mix.filter((m) => m.mw > 0 && m.pct < 3.5).sort((a, b) => b.mw - a.mw).map((m) => `${m.label.replace('Pumped storage', 'Pumped').replace(', waste', '')} ${m.pct < 0.5 ? '<1' : m.pct.toFixed(0)}%`).join(', ');
+  $('g-note').textContent = abroad ? (slim ? `Also ${slim}` : g.totalMw ? '' : g.loading ? 'Loading' : g.waiting ? '' : 'No data') : g.totalMw ? [slim ? `Also ${slim}` : '', `${g1(imp)} GW import`, exp > 20 ? `${g1(exp)} GW export` : '', g.embeddedWindMw ? `wind incl. ${g1(g.embeddedWindMw)} GW embedded (NESO est.)` : ''].filter(Boolean).join(' · ') : '';
+  if (!abroad && config.panels.producers !== false) getJson('api/power').then((p) => { power = p; drawProducers(); }, () => {});
   const chip = (id, idx) => { $(id).textContent = idx || ''; $(id).className = 'chip ' + String(idx || '').replace(/\s/g, ''); };
   const n = g.carbon.national, r = g.carbon.region;
   $('ci-nat').textContent = n ? n.actual ?? n.forecast ?? n.estimate ?? '–' : '–'; chip('ci-nat-idx', n?.index || (n?.estimate != null ? 'est.' : ''));
   carbonEst = !!n && n.actual == null && n.forecast == null && n.estimate != null;
-  $('ci-reg').textContent = r ? r.forecast : '–'; chip('ci-reg-idx', r?.index); $('ci-reg-name').textContent = r?.name || 'Local';
+  $('ci-reg').textContent = r ? r.forecast : '–'; chip('ci-reg-idx', r?.index); $('ci-reg-name').textContent = abroad ? (n ? 'Of generation' : '') : r?.name || 'Local'; $('ci-reg').hidden = abroad;
   $('links').innerHTML = g.interconnectors.map((c) => {
     const mw = Math.round(c.mw), dir = mw > 20 ? 'in' : mw < -20 ? 'out' : 'idle';
     return `<div class="link ${dir}" data-link="${esc(c.country)}"><span>${esc(c.country)}</span><b>${gw(Math.abs(mw))} GW</b><small>${dir === 'in' ? '← Import' : dir === 'out' ? '→ Export' : 'Idle'}</small></div>`;
   }).join('');
-  const w = g.weather;
-  $('weather').textContent = w && config.panels.weather !== false ? `${w.place}: ${Math.round(w.tempC)}°C · ${WMO[w.code] || ''} · wind ${Math.round(w.windMph)} mph ${COMPASS[Math.round(w.windDeg / 45) % 8]}` : '';
-  drawHistory(g.history);
+  drawHistory(g.history); if (abroad) showPage();
 }
 const bandBase = (h, k, i) => FUEL_ORDER.slice(0, FUEL_ORDER.indexOf(k)).reduce((t, f) => t + (h[i][f] || 0), 0);
 function drawHistory(h) {
-  const svg = $('history'); if (h.length < 2) { svg.innerHTML = ''; return; }
+  const svg = $('history'); if (h.length < 2) { svg.innerHTML = $('history-x').innerHTML = ''; $('history-names').innerHTML = `<span class="none">${gridData?.waiting || gridData?.loading ? 'Loading' : 'No data'}</span>`; return; }
   const W = 1000, H = 300, max = Math.max(...h.map((p) => FUEL_ORDER.reduce((s, k) => s + (p[k] || 0), 0))) * 1.03;
   const x = (i) => (i / (h.length - 1)) * W, y = (v) => H - (v / max) * H;
   const base = h.map(() => 0); let out = '';
@@ -210,29 +239,34 @@ function drawHistory(h) {
   }
   $('history-names').innerHTML = marks;
   const t = (p) => clockFmt.format(new Date(p.t));
-  $('history-x').innerHTML = [0, .25, .5, .75, 1].map((f) => `<span>${f === 1 ? 'now' : t(h[Math.round(f * (h.length - 1))])}</span>`).join('');
+  $('history-x').innerHTML = [0, .25, .5, .75, 1].map((f) => `<span>${f === 1 && !gridData?.name ? 'now' : t(h[Math.round(f * (h.length - 1))])}</span>`).join('');
 }
+let hzNow = null;
 async function loadFreq() {
-  if (!config || shown !== 'grid' || config.panels.frequency === false) return;
-  let f; try { f = await track('freq', getJson('api/freq')); } catch { return; }
-  if (!f.latest) return;
+  if (!config || !isGrid(shown) || config.panels.frequency === false) return;
+  const code = gridOn; let f; try { f = await track('freq', getJson(code === 'gb' ? 'api/freq' : `api/europe/freq?country=${code}`)); } catch { return; }
+  if (!f.latest || code !== gridOn) return;
+  const ok = f.normal || 0.1, good = f.normal || 0.2; hzNow = f; // other grids are held to their own limits
+  $('hz-zone').textContent = f.zone || '';
   const hz = f.latest.hz, off = Math.abs(hz - 50);
-  const colour = off < 0.1 ? css('--good') : off < 0.2 ? css('--warn') : css('--bad');
+  const colour = off < ok ? css('--good') : off < 0.2 ? css('--warn') : css('--bad');
   $('hz').textContent = hz.toFixed(3);
   const note = $('hz-note'); note.style.color = colour;
   const mhz = Math.round((hz - 50) * 1000);
-  note.textContent = `${mhz > 0 ? '+' : mhz < 0 ? '−' : '±'}${Math.abs(mhz)} mHz · ${off < 0.1 ? 'Normal' : off < 0.2 ? (hz > 50 ? 'High' : 'Low') : 'Outside limits'}`;
+  note.textContent = `${mhz > 0 ? '+' : mhz < 0 ? '−' : '±'}${Math.abs(mhz)} mHz · ${off < ok ? 'Normal' : off < 0.2 ? (hz > 50 ? 'High' : 'Low') : 'Outside limits'}`;
   // A dial from 49.7 to 50.3: green inside the limits, amber beyond, the needle at the reading.
   const cx = 200, cy = 172, R = 150, ang = (v) => ((Math.min(50.32, Math.max(49.68, v)) - 50) / 0.3) * 100 * (Math.PI / 180), pt = (v, r) => `${(cx + r * Math.sin(ang(v))).toFixed(1)},${(cy - r * Math.cos(ang(v))).toFixed(1)}`;
   const arc = (a, b, col) => `<path d="M${pt(a, R)}A${R},${R} 0 0 1 ${pt(b, R)}" fill="none" stroke="${col}" stroke-width="13"/>`;
-  $('hz-dial').innerHTML = `${arc(49.7, 49.8, css('--warn'))}${arc(49.8, 50.2, css('--good'))}${arc(50.2, 50.3, css('--warn'))}
+  $('hz-dial').innerHTML = `${arc(49.7, 50 - good, css('--warn'))}${arc(50 - good, 50 + good, css('--good'))}${arc(50 + good, 50.3, css('--warn'))}
     ${[49.8, 49.9, 50, 50.1, 50.2].map((v) => `<line x1="${pt(v, R - 10).split(',')[0]}" y1="${pt(v, R - 10).split(',')[1]}" x2="${pt(v, R + (v === 50 ? 16 : 10)).split(',')[0]}" y2="${pt(v, R + (v === 50 ? 16 : 10)).split(',')[1]}" stroke="${css('--text')}" stroke-width="${v === 50 ? 3 : 1.5}" opacity=".8"/>`).join('')}
     ${[49.7, 49.8, 50, 50.2, 50.3].map((v) => `<text x="${pt(v, R - 30).split(',')[0]}" y="${+pt(v, R - 30).split(',')[1] + 5}" font-size="15" fill="${css('--dim')}" text-anchor="middle">${v.toFixed(1)}</text>`).join('')}
     <line x1="${cx}" y1="${cy}" x2="${pt(hz, R - 4).split(',')[0]}" y2="${pt(hz, R - 4).split(',')[1]}" stroke="${css('--text')}" stroke-width="5" stroke-linecap="round"/>
     <circle cx="${cx}" cy="${cy}" r="17" fill="${colour}" opacity=".35"/><circle cx="${cx}" cy="${cy}" r="7" fill="${css('--text')}"/>`;
   const pts = f.points, min = Math.min(49.9, ...pts.map((p) => p.hz)), max = Math.max(50.1, ...pts.map((p) => p.hz));
+  const at = pts.map((p) => +new Date(p.t)), a0 = at[0], a1 = at.at(-1), ago = (t) => { const m = Math.round((Date.now() - t) / 60e3); return m < 2 ? 'now' : `${m} min ago`; };
+  $('hz-from').textContent = a1 - a0 > 60e3 ? ago(a0) : ''; $('hz-to').textContent = ago(a1);
   const sy = (v) => 66 - ((v - min) / (max - min)) * 62;
-  $('hz-spark').innerHTML = `<line x1="0" x2="400" y1="${sy(50)}" y2="${sy(50)}" stroke="${css('--dim')}" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline fill="none" stroke="${css('--accent')}" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" points="${pts.map((p, i) => `${((i / (pts.length - 1 || 1)) * 400).toFixed(1)},${sy(p.hz).toFixed(1)}`).join(' ')}"/>`;
+  $('hz-spark').innerHTML = `<line x1="0" x2="400" y1="${sy(50)}" y2="${sy(50)}" stroke="${css('--dim')}" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline fill="none" stroke="${css('--accent')}" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" points="${pts.map((p, i) => `${(((at[i] - a0) / (a1 - a0 || 1)) * 400).toFixed(1)},${sy(p.hz).toFixed(1)}`).join(' ')}"/>`;
 }
 
 // Trains -------------------------------------------------------------------------------------------------------------
@@ -255,7 +289,7 @@ function credit() {
   const national = v === 'trains' ? darwin(boardData) : v === 'follow' ? !!follow?.from && darwin(follow) : false;
   $('credit').textContent = v === 'grid' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO Carbon Intensity (CC BY 4.0) and embedded wind · Sheffield Solar PV_Live · Open-Meteo'
     : v === 'power' ? 'Contains BMRS data © Elexon Limited copyright and database right · NESO (Open Data Licence, CC BY 4.0) · Power Station Dictionary (MIT) · Open-Meteo'
-    : v === 'europe' ? 'Energy-Charts.info, Fraunhofer ISE (CC BY 4.0) · Elexon BMRS · RTE (Licence Ouverte) · Energinet · Statnett · Natural Earth'
+    : ['world', 'europe', 'country', 'countrygrid'].includes(v) ? 'Energy-Charts.info, Fraunhofer ISE (CC BY 4.0) · Elexon BMRS · RTE (Licence Ouverte) · Energinet · Statnett · Natural Earth'
     : v === 'trains' || v === 'follow' || v === 'steam' ? (national ? 'Powered by National Rail Enquiries · ' : '') + 'Network Rail open data (OGL) · Stations: NaPTAN (OGL) · Lines © OpenStreetMap contributors' : '';
 }
 async function loadTrains() {
@@ -285,7 +319,7 @@ let backdrop = null, rail = null, picked = null;
 // Dragging a map: how far each has been pulled from where it would sit, in degrees. It eases back after a pause.
 const pan = {}, panBack = {};
 const shifted = (id, mid) => (pan[id] ? { lat: mid.lat + pan[id].dlat, lon: mid.lon + pan[id].dlon } : mid);
-const redraw = { map: () => drawMap(), fmap: () => drawFollow(), smap: () => drawSteam(), pmap: () => drawPower(), emap: () => drawEurope() };
+const redraw = { map: () => drawMap(), fmap: () => drawFollow(), smap: () => drawSteam(), pmap: () => drawPower(), emap: () => drawEurope(), cmap: () => drawEurope('cmap') };
 let redrawDue = null, lastDrag = 0;
 const redrawSoon = (id) => { (redrawDue ||= new Set()).add(id); requestAnimationFrame(() => { const ids = redrawDue; redrawDue = null; ids?.forEach((i) => redraw[i]()); }); };
 function recentre(id) {
@@ -304,7 +338,7 @@ function mapTools(id) {
   const back = el.querySelector('.back'); back.hidden = !pan[id]; back.textContent = id === 'fmap' ? 'Back to the train' : 'Re-centre';
   el.querySelector('.map-credit').textContent = TILES[config.mapLayer]?.credit || '';
 }
-for (const id of ['map', 'fmap', 'smap', 'pmap', 'emap']) {
+for (const id of ['map', 'fmap', 'smap', 'pmap', 'emap', 'cmap']) {
   const cv = $(id); let start = null; cv.style.touchAction = 'none';
   cv.addEventListener('pointerdown', (e) => { if (where[id]) { start = { x: e.clientX, y: e.clientY, from: pan[id] || { dlat: 0, dlon: 0 }, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch { /* fine without */ } } });
   cv.addEventListener('pointermove', (e) => {
@@ -632,7 +666,7 @@ function settingsSheet() {
   const pick = (label, what, on) => actBtn(label, what, on ? 'main' : '');
   const cap = (v) => v.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
   openSheet(`<h1>Settings</h1>
-    <p class="dim">Show</p><div class="sheet-actions set-show">${pick('Take turns', { do: 'view', view: 'auto' }, config.view === 'auto')}${[...VIEWS.filter((v) => v !== 'follow'), ...customViews].map((v) => pick(VIEW_NAMES[v] || cap(v), { do: 'view', view: v }, config.view === v)).join('')}</div>
+    <p class="dim">Show</p><div class="sheet-actions set-show">${pick('Take turns', { do: 'view', view: 'auto' }, config.view === 'auto')}${[...VIEWS.filter((v) => v !== 'follow' && !isAbroad(v)), ...customViews].map((v) => pick(VIEW_NAMES[v] || cap(v), { do: 'view', view: v }, config.view === v)).join('')}</div>
     <div class="set-grid">
       <div><p class="dim">Theme</p><div class="sheet-actions">${THEMES.map((t) => pick(cap(t), { do: 'theme', theme: t }, config.theme === t)).join('')}</div></div>
       <div><p class="dim">Text</p><div class="sheet-actions">${pick('Normal', { do: 'textSize', size: 'normal' }, config.textSize !== 'large')}${pick('Large', { do: 'textSize', size: 'large' }, config.textSize === 'large')}</div></div>
@@ -789,7 +823,7 @@ $('links').addEventListener('click', (e) => {
   const c = gridData?.interconnectors.find((x) => x.country === e.target.closest('[data-link]')?.dataset.link); if (!c) return;
   const mw = Math.round(c.mw);
   openSheet(`<h1>${esc(c.country)}</h1><p><span class="big">${gw(Math.abs(mw))}</span> GW ${mw > 20 ? 'import' : mw < -20 ? 'export' : '· idle'}</p>
-    ${(c.links || []).length ? `<div class="sheet-rows two">${c.links.map((l) => `<div><span>${esc(l.name)}</span><span>${gw(Math.abs(l.mw))} GW ${l.mw >= 0 ? 'in' : 'out'}</span></div>`).join('')}</div>` : ''}`);
+    ${(c.links || []).length ? `<div class="sheet-rows two">${c.links.map((l) => `<div><span>${esc(l.name)}</span><span>${gw(Math.abs(l.mw))} GW ${l.mw >= 0 ? 'in' : 'out'}</span></div>`).join('')}</div>` : c.at ? `<p class="dim">${c.live ? 'Live' : 'As at'} ${ukTime(c.at)} UK time</p>` : ''}`);
 });
 $('history').addEventListener('click', (e) => {
   const h = gridData?.history; if (!h?.length) return;
@@ -800,25 +834,26 @@ $('history').addEventListener('click', (e) => {
     <div class="sheet-rows two">${parts.map(([k, v]) => `<div><span style="color:${css('--' + k) || 'inherit'}">${esc(label(k))}</span><span>${gw(v)} GW · ${((v / total) * 100).toFixed(0)}%</span></div>`).join('')}</div>`);
 });
 const freqSheet = () => openSheet(`<h1>Grid frequency</h1><p><span class="big">${esc($('hz').textContent)}</span> Hz ${esc($('hz-note').textContent)}</p>
-  <p class="dim">Target 50.000 Hz · operational limits 49.8–50.2 · below 50: demand exceeds generation</p>`);
+  <p class="dim">Target 50.000 Hz · ${hzNow?.zone && gridData?.name ? `${esc(hzNow.zone)} grid · normal band ${50 - hzNow.normal}–${50 + hzNow.normal}` : 'operational limits 49.8–50.2'} · below 50: demand exceeds generation</p>`);
 let carbonEst = false;
-const carbonSheet = () => openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> gCO₂/kWh Britain · <b>${esc($('ci-reg').textContent)}</b> ${esc($('ci-reg-name').textContent)}</p>
+const carbonSheet = () => gridData?.name ? openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> gCO₂/kWh ${esc(gridData.name)}</p>
+  <p class="dim">CO₂ emitted per kWh generated${gridData.dataAt ? `, ${ukTime(gridData.dataAt)} UK time` : ''} · ${carbonEst ? 'estimated from the mix, excluding imports' : 'RTE'}</p>`) : openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> gCO₂/kWh Britain · <b>${esc($('ci-reg').textContent)}</b> ${esc($('ci-reg-name').textContent)}</p>
   <p class="dim">CO₂ emitted per kWh consumed, now</p>${carbonEst ? '<p class="dim">NESO figure unavailable · Britain estimated from the mix · no local figure</p>' : ''}`);
 
 // The rotating panel: the last 24 hours, the largest generators and the interconnectors take turns. A tap on its
 // heading moves on and holds that page for two minutes.
 const PAGES = [['history', 'Last 24 h'], ['producers', 'Largest generators'], ['interconnectors', 'Interconnectors']];
 let page = 0, pageHold = 0;
-const pagesOn = () => PAGES.filter(([k]) => config?.panels[k] !== false);
+const pagesOn = () => PAGES.filter(([k]) => config?.panels[k] !== false && !(gridData?.name && (k === 'producers' || (k === 'history' && gridData.history.length < 2 && !gridData.waiting && !gridData.loading)))); // what a country has no feed for is left out
 function showPage() {
   const on = pagesOn(), deck = $('g-deck'); deck.hidden = !on.length; if (!on.length) return;
   page %= on.length; const [key, title] = on[page];
   for (const el of deck.querySelectorAll('.g-page')) el.hidden = el.dataset.page !== key;
-  $('g-title').textContent = title; $('g-dots').innerHTML = on.length > 1 ? on.map((_, i) => `<i class="${i === page ? 'on' : ''}"></i>`).join('') : '';
+  $('g-title').textContent = key === 'interconnectors' && gridData?.name ? 'Cross-border flows' : key === 'history' && gridData?.name ? '24 h' : title; $('g-dots').innerHTML = on.length > 1 ? on.map((_, i) => `<i class="${i === page ? 'on' : ''}"></i>`).join('') : '';
   if (key === 'producers') drawProducers();
 }
-setInterval(() => { if (shown === 'grid' && Date.now() > pageHold && $('sheet').hidden) { page++; showPage(); } }, 20_000);
-document.querySelector('.g-deck-head').addEventListener('click', () => { page++; pageHold = Date.now() + 2 * 60e3; override = { view: 'grid', until: Math.max(override?.until || 0, pageHold) }; showPage(); });
+setInterval(() => { if (isGrid(shown) && Date.now() > pageHold && $('sheet').hidden) { page++; showPage(); } }, 20_000);
+document.querySelector('.g-deck-head').addEventListener('click', () => { page++; pageHold = Date.now() + 2 * 60e3; override = { view: shown, until: Math.max(override?.until || 0, pageHold) }; showPage(); });
 function drawProducers() {
   if (!power) return;
   const top = power.plants.filter((p) => p.mw > 0).sort((a, b) => b.mw - a.mw).slice(0, 8), max = Math.max(...top.map((p) => Math.max(p.cap, p.mw)), 1);
@@ -826,7 +861,7 @@ function drawProducers() {
   $('g-cut').textContent = `Outline: capacity${power.curtailedMw ? ` · wind curtailed ${pw(power.curtailedMw)}` : ''}`;
 }
 $('producers').addEventListener('click', (e) => { const i = e.target.closest('[data-i]')?.dataset.i; if (i != null) openPlant(i); });
-document.querySelector('.g-freq').addEventListener('click', () => freqSheet());
+$('g-freq').addEventListener('click', () => freqSheet());
 $('g-carbon').addEventListener('click', () => carbonSheet());
 
 // Steam finder -------------------------------------------------------------------------------------------------------
@@ -930,9 +965,9 @@ const pw = (mw) => (Math.abs(mw) >= 1000 ? `${(mw / 1000).toFixed(1)} GW` : `${M
 const cap1 = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
 async function loadPower() {
   if (shown !== 'power') return;
-  try { outlines ||= await getJson('api/power/regions'); power = await track('power', getJson('api/power')); } catch { return; }
-  drawPowerSide(); drawPower();
+  if (await fetchPower()) { drawPowerSide(); drawPower(); }
 }
+async function fetchPower() { try { outlines ||= await getJson('api/power/regions'); power = await track('power', getJson('api/power')); return true; } catch { return false; } }
 function drawPowerSide() {
   if (!power) return;
   const on = power.plants.filter((p) => p.mw > 0 && pShown(p)).sort((a, b) => b.mw - a.mw), wind = power.plants.filter((p) => p.fuel === 'wind').reduce((s, p) => s + p.mw, 0);
@@ -1086,46 +1121,87 @@ $('p-in').addEventListener('click', () => zoomPower(2)); $('p-out').addEventList
 
 // Europe -------------------------------------------------------------------------------------------------------------
 // Each country coloured by whether it is sending electricity abroad or bringing it in, and an arrow over every border.
-let europe = null, euLand = null, euPick = null, euBack = null, euZoom = 1;
+let europe = null, euLand = null, country = /^[a-z]{2}$/.test(wasCountry || '') ? wasCountry : 'gb'; // country: the one last looked at
 const E_HOME = { lat: 51.6, lon: 11.5 };
-const euName = (code) => europe.countries.find((c) => c.code === code)?.name || code.toUpperCase();
+const E_COS = Math.cos((E_HOME.lat * Math.PI) / 180); // how much narrower a degree east is than one north, there
+let ecam = { ...E_HOME, z: 1 };                       // c, when set, is used in place of E_COS
+const euName = (code) => (code === 'gb' ? 'Britain' : null) || europe?.countries.find((c) => c.code === code)?.name || code.toUpperCase();
 const ukTime = (t) => clockFmt.format(t);
 const inOut = (mw) => (mw == null ? '–' : Math.abs(mw) < 10 ? 'balanced' : `${pw(Math.abs(mw))} ${mw > 0 ? 'in' : 'out'}`);
 const euCss = (name) => getComputedStyle($('view-europe')).getPropertyValue(name).trim(); // a little darker than elsewhere on the light theme, as it colours words here
 const inOutColour = (mw) => (mw >= 10 ? euCss('--wind') : mw <= -10 ? euCss('--export') : css('--dim'));
 async function loadEurope() {
-  if (shown !== 'europe') return;
+  if (!['world', 'europe', 'country', 'countrygrid'].includes(shown)) return;
   try { euLand ||= await getJson('api/europe/outlines'); europe = await track('europe', getJson('api/europe')); } catch { return; }
-  drawEuropeSide(); drawEurope();
+  glook = null; drawWorldSide(); drawEuropeSide(); drawCountrySide(); if (!eflight) drawEurope(); drawEurope('cmap');
 }
 function drawEuropeSide() {
   if (!europe) return;
   const known = europe.countries.filter((c) => c.demandMw != null), live = europe.countries.filter((c) => c.live).map((c) => c.name), old = europe.countries.filter((c) => !c.live && c.at).map((c) => c.at);
   $('e-summary').innerHTML = `Demand <b>${pw(known.reduce((s, c) => s + c.demandMw, 0))}</b> · ${known.length} countries<br>Live: ${live.length > 4 ? `${live.length} countries` : live.map(esc).join(', ') || 'none'}<br>${old.length ? `Others: as at ${[...new Set([ukTime(Math.min(...old)), ukTime(Math.max(...old))])].join('–')}` : 'Others: loading'}${europe.loading ? `<br><em>Loading ${Math.round((europe.loading.done / europe.loading.of) * 100)}%</em>` : ''}`;
-  const c = euPick && europe.countries.find((x) => x.code === euPick);
-  $('e-detail').hidden = !c; $('e-listcard').hidden = $('e-about').hidden = !!c;
-  if (!c) {
-    const net = europe.countries.filter((x) => x.netMw != null), row = (x) => `<button class="p-row" data-c="${x.code}"><i class="sh-${x.netMw > 0 ? 'down' : 'triangle'}" style="background:${inOutColour(x.netMw)}"></i><span>${esc(x.name)}</span><b>${pw(Math.abs(x.netMw))}</b></button>`;
-    const list = (title, l) => `<h2>${title}</h2>${l.slice(0, 4).map(row).join('') || '<p class="dim">Loading</p>'}`;
-    $('e-list').innerHTML = `<div>${list('Largest exporters', net.filter((x) => x.netMw <= -10).sort((a, b) => a.netMw - b.netMw))}</div><div>${list('Largest importers', net.filter((x) => x.netMw >= 10).sort((a, b) => b.netMw - a.netMw))}</div>`;
-    return;
-  }
-  const flows = europe.flows.filter((f) => f.from === c.code || f.to === c.code).map((f) => ({ ...f, other: f.from === c.code ? f.to : f.from, net: f.to === c.code ? f.mw : -f.mw }));
-  const figure = (label, v) => (v == null ? '' : `<div><span>${label}</span><b>${v}</b></div>`);
-  $('e-detail').innerHTML = `<button id="e-back" aria-label="Back to the list">✕</button><h1>${esc(c.name)}<small>${c.at ? `${c.live ? 'Live' : 'As at'} ${ukTime(c.at)}` : 'No figures of its own'}</small></h1>
-    <div class="e-cols"><div><div class="e-rows">${figure('Demand', c.demandMw == null ? null : pw(c.demandMw))}${figure('Generation', c.genMw == null ? null : pw(c.genMw))}${figure('Net', c.netMw == null ? null : `<em style="color:${inOutColour(c.netMw)}">${inOut(c.netMw)}</em>`)}</div>
-    ${c.mix.length ? `<h2>Mix${c.mixAt !== c.at ? ` at ${ukTime(c.mixAt)}` : ''}</h2><div class="e-mix">${c.mix.map((m) => `<i style="flex:${m.pct};background:var(--${m.key})"></i>`).join('')}</div><p class="dim">${c.mix.filter((m) => m.pct >= 1).slice(0, 6).map((m) => `${esc(m.label)} ${Math.round(m.pct)}%`).join(' · ')}</p>` : ''}</div>
-    ${flows.length ? `<div><h2>Borders</h2><div class="e-rows">${flows.slice(0, 9).map((f) => `<div><span>${esc(euName(f.other))}</span><b style="color:${inOutColour(f.net)}">${Math.abs(f.net) < 10 ? 'idle' : inOut(f.net)}</b></div>`).join('')}</div></div>` : ''}</div>`;
+  const net = europe.countries.filter((x) => x.netMw != null), row = (x) => `<button class="p-row" data-c="${x.code}"><i class="sh-${x.netMw > 0 ? 'down' : 'triangle'}" style="background:${inOutColour(x.netMw)}"></i><span>${esc(x.name)}</span><b>${pw(Math.abs(x.netMw))}</b></button>`;
+  const list = (title, l) => `<h2>${title}</h2>${l.slice(0, 4).map(row).join('') || '<p class="dim">Loading</p>'}`;
+  $('e-list').innerHTML = `<div>${list('Largest exporters', net.filter((x) => x.netMw <= -10).sort((a, b) => a.netMw - b.netMw))}</div><div>${list('Largest importers', net.filter((x) => x.netMw >= 10).sort((a, b) => b.netMw - a.netMw))}</div>`;
 }
-function drawEurope() {
-  const cv = $('emap'); if (!europe || !euLand || shown !== 'europe') return;
+// One country: its own Grid screen, from the figures behind the map of Europe. (Britain's Grid is far more detailed.)
+function drawCountrySide(early) {
+  const c = europe?.countries.find((x) => x.code === country); if (!c || (shown !== 'country' && !early)) return;
+  const num = (id, mw) => { const g = mw != null && Math.abs(mw) >= 1000; $(id).textContent = mw == null ? '–' : g ? (Math.abs(mw) / 1000).toFixed(1) : String(Math.round(Math.abs(mw))); $(id).nextElementSibling.textContent = mw == null ? '' : g ? 'GW' : 'MW'; };
+  num('c-demand', c.demandMw); num('c-gen', c.genMw); num('c-net', c.netMw);
+  $('c-name').textContent = c.name; $('c-at').textContent = c.at ? `${c.live ? 'Live' : 'As at'} ${ukTime(c.at)}` : 'No figures of its own';
+  const top = c.mix[0]; $('c-top').textContent = top ? `${top.label} ${Math.round(top.pct)}%` : '';
+  $('c-dir').textContent = c.netMw == null ? '' : Math.abs(c.netMw) < 10 ? 'Balanced' : c.netMw > 0 ? '▼ Importing' : '▲ Exporting'; $('c-net').style.color = c.netMw == null ? '' : inOutColour(c.netMw);
+  $('c-mixcard').hidden = !c.mix.length; $('c-mixat').textContent = c.mixAt ? `${c.mixAt === c.at && c.live ? 'Live' : 'As at'} ${ukTime(c.mixAt)}` : '';
+  $('c-mix').innerHTML = c.mix.map((m) => { const wide = m.pct >= 10, mid = m.pct >= 4; return `<div class="seg${wide ? '' : ' mid'}" style="flex:${m.pct} 1 0"><i style="background:var(--${m.key})">${wide ? `${esc(m.label)} ${Math.round(m.pct)}%` : mid ? `${Math.round(m.pct)}%` : ''}</i><small>${!wide && mid ? esc(m.label.split(',')[0]) : ''}</small></div>`; }).join('');
+  const slim = c.mix.filter((m) => m.pct < 4).map((m) => `${m.label} ${m.pct < 0.5 ? '<1' : Math.round(m.pct)}%`).join(', '); $('c-note').textContent = slim ? `Also ${slim}` : '';
+  const flows = europe.flows.filter((f) => f.from === c.code || f.to === c.code).map((f) => ({ other: f.from === c.code ? f.to : f.from, net: f.to === c.code ? f.mw : -f.mw, live: f.live }));
+  $('c-borders').innerHTML = flows.length ? flows.slice(0, 9).map((f) => `<button data-c="${f.other}"><span>${esc(euName(f.other))}</span><b style="color:${inOutColour(f.net)}">${Math.abs(f.net) < 10 ? 'idle' : inOut(f.net)}</b></button>`).join('') : `<p class="dim">${europe.loading ? 'Loading' : 'No figures'}</p>`;
+}
+// Where the map sits to show one country and its neighbours.
+function frameOf(code, { w, h } = emapSize()) {
+  const rings = euLand?.find((r) => r.id === code)?.rings || [], size = (g) => { let a = 90, b = -90, l = 180, r = -180; for (let i = 0; i < g.length; i += 2) { a = Math.min(a, g[i]); b = Math.max(b, g[i]); l = Math.min(l, g[i + 1]); r = Math.max(r, g[i + 1]); } return { a, b, l, r, area: (b - a) * (r - l) }; };
+  const all = rings.map(size), most = Math.max(...all.map((x) => x.area), 0), main = all.filter((x) => x.area > most * 0.2); if (!main.length) return { ...E_HOME, z: 1 };
+  const a = Math.min(...main.map((x) => x.a)), b = Math.max(...main.map((x) => x.b)), l = Math.min(...main.map((x) => x.l)), r = Math.max(...main.map((x) => x.r)), kx = 111 * Math.cos((E_HOME.lat * Math.PI) / 180);
+  return { lat: (a + b) / 2, lon: (l + r) / 2, z: Math.min(5, Math.max(1.3, Math.min((h * 0.5) / (111 * (b - a)), (w * 0.4) / (kx * (r - l))) / Math.min(h / 3650, w / 3300))) };
+}
+const emapSize = () => { const cv = $(shown === 'country' ? 'cmap' : 'emap'); return { w: cv.clientWidth || 850, h: cv.clientHeight || 630 }; };
+// Changing from one map to another without a jump: the first is brought to exactly where the second will have the same
+// places, and then one fades into the other (the whole screen, by the browser's own cross-fade where it has one).
+function fade(swap) {
+  if (!document.startViewTransition || document.hidden) { swap(); return Promise.resolve(); }
+  const t = document.startViewTransition(swap); for (const p of [t.ready, t.finished]) p.catch(() => {}); return t.updateCallbackDone;
+}
+// Where the map on another screen sits and what it shows: looked at by laying that screen out for an instant, which is
+// never painted.
+function mapOn(view) {
+  const other = shown !== view, here = $('view-' + shown), there = $('view-' + view);
+  if (other) { here.hidden = true; there.hidden = false; if (view === 'country') drawCountrySide(true); }
+  const box = $({ power: 'pmap', country: 'cmap' }[view]).getBoundingClientRect(); if (other) { there.hidden = true; here.hidden = false; }
+  if (view === 'power') { const at = shown === 'power' ? shifted('pmap', pcam) : P_HOME; return { box, lat: at.lat, lon: at.lon, k: Math.min(box.height / 1210, box.width / 900) * (shown === 'power' ? pcam.z : 1), c: Math.cos((at.lat * Math.PI) / 180) }; }
+  const f = frameOf(country, { w: box.width, h: box.height }); return { box, ...shifted('cmap', f), k: Math.min(box.height / 3650, box.width / 3300) * f.z, c: E_COS };
+}
+// The view of Europe that puts every place at the same spot on the screen as that map does.
+function matching(m) {
+  const b = $('emap').getBoundingClientRect(), dx = m.box.left + m.box.width / 2 - b.left - b.width / 2, dy = m.box.top + m.box.height / 2 - b.top - b.height / 2;
+  return { lat: m.lat + dy / (111 * m.k), lon: m.lon - dx / (111 * m.c * m.k), z: m.k / Math.min(b.height / 3650, b.width / 3300), c: m.c };
+}
+let eflight = 0;
+function flyEurope(to, ms, done) {
+  const from = { ...shifted('emap', ecam), z: ecam.z, c: ecam.c ?? E_COS }, t0 = performance.now(), me = ++eflight; delete pan.emap;
+  const step = (now) => { if (eflight !== me) return; if (shown !== 'europe') { eflight = 0; return; } const f = Math.min(1, Math.max(0, (now - t0) / ms)), e = ease(f); ecam = { lat: from.lat + (to.lat - from.lat) * e, lon: from.lon + (to.lon - from.lon) * e, z: from.z * (to.z / from.z) ** e, c: from.c + ((to.c ?? E_COS) - from.c) * e }; drawEurope(); if (f < 1) return requestAnimationFrame(step); eflight = 0; done?.(); };
+  requestAnimationFrame(step);
+}
+// The map of Europe, or (cmap) the same map close in on one country, with only its own borders picked out.
+function drawEurope(id = 'emap') {
+  const cv = $(id); if (!europe || !euLand || shown !== (id === 'cmap' ? 'country' : 'europe')) return;
+  const pick = id === 'cmap' ? country : null, cam = pick ? frameOf(pick) : ecam;
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w || !h) return;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const u = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16, big = config.textSize === 'large' ? 1.2 : 1;
-  const mid = shifted('emap', E_HOME), k = Math.min(h / 3650, w / 3300) * euZoom, kx = 111 * Math.cos((E_HOME.lat * Math.PI) / 180) * k, ky = 111 * k;
+  const mid = shifted(id, cam), k = Math.min(h / 3650, w / 3300) * cam.z, kx = 111 * (cam.c ?? E_COS) * k, ky = 111 * k;
   const X = (lon) => w / 2 + (lon - mid.lon) * kx, Y = (lat) => h / 2 - (lat - mid.lat) * ky;
-  where.emap = { X, Y, kx, ky, w, h };
+  where[id] = { X, Y, kx, ky, w, h };
   const layered = drawTiles(c, cv, mid, kx, ky, w, h), info = new Map(europe.countries.map((x) => [x.code, x]));
   c.lineJoin = 'round'; c.lineWidth = 1 * u; c.strokeStyle = css('--bg');
   for (const r of euLand) {
@@ -1133,26 +1209,26 @@ function drawEurope() {
     c.fillStyle = on ? inOutColour(n) : css('--dim'); c.globalAlpha = on ? 0.22 + Math.min(0.33, Math.abs(n) / 22000) : layered ? 0.08 : 0.16;
     c.beginPath(); for (const g of r.rings) { for (let i = 0; i < g.length; i += 2) (i ? c.lineTo(X(g[i + 1]), Y(g[i])) : c.moveTo(X(g[i + 1]), Y(g[i]))); c.closePath(); }
     c.fill(); c.globalAlpha = 0.9; c.stroke();
-    if (r.id === euPick) { c.globalAlpha = 1; c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.stroke(); c.strokeStyle = css('--bg'); c.lineWidth = 1 * u; }
+    if (r.id === pick) { c.globalAlpha = 1; c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.stroke(); c.strokeStyle = css('--bg'); c.lineWidth = 1 * u; }
   }
   // Arrows, the way the power is going: wider with more of it, broken where the figure is hours old.
   c.lineCap = 'butt';
   for (const f of [...europe.flows].reverse()) {
-    const a = info.get(f.from), b = info.get(f.to), mine = euPick && (f.from === euPick || f.to === euPick); if (!a || !b || f.mw < 10) continue;
+    const a = info.get(f.from), b = info.get(f.to), mine = pick && (f.from === pick || f.to === pick); if (!a || !b || f.mw < 10) continue;
     const x1 = X(a.lon), y1 = Y(a.lat), x2 = X(b.lon), y2 = Y(b.lat), len = Math.hypot(x2 - x1, y2 - y1), dx = (x2 - x1) / len, dy = (y2 - y1) / len;
     const wide = (1.5 + Math.min(7, f.mw / 550)) * u, head = wide * 1.3 + 4 * u, s = len * 0.2, e = len * 0.8;
-    c.strokeStyle = c.fillStyle = mine ? inOutColour(f.to === euPick ? f.mw : -f.mw) : css('--text'); c.globalAlpha = mine ? 1 : euPick ? 0.15 : 0.8;
+    c.strokeStyle = c.fillStyle = mine ? inOutColour(f.to === pick ? f.mw : -f.mw) : css('--text'); c.globalAlpha = mine ? 1 : pick ? 0.15 : 0.8;
     c.lineWidth = wide; c.setLineDash(f.live ? [] : [5 * u, 3 * u]);
     c.beginPath(); c.moveTo(x1 + dx * s, y1 + dy * s); c.lineTo(x1 + dx * Math.max(s, e - head), y1 + dy * Math.max(s, e - head)); c.stroke(); c.setLineDash([]);
     c.beginPath(); c.moveTo(x1 + dx * e, y1 + dy * e); c.lineTo(x1 + dx * (e - head) - dy * head * 0.75, y1 + dy * (e - head) + dx * head * 0.75); c.lineTo(x1 + dx * (e - head) + dy * head * 0.75, y1 + dy * (e - head) - dx * head * 0.75); c.closePath(); c.fill();
   }
   c.globalAlpha = 1; c.textBaseline = 'middle'; c.textAlign = 'center';
   // Names, the chosen country first, then those moving the most, for as long as there is room.
-  const placed = [], beside = new Map(euPick ? europe.flows.filter((f) => f.from === euPick || f.to === euPick).map((f) => [f.from === euPick ? f.to : f.from, f]) : []);
-  const rank = (x) => (x.code === euPick ? 1e9 : beside.has(x.code) ? 1e6 + beside.get(x.code).mw : 0) + Math.abs(x.netMw || 0);
+  const placed = [], beside = new Map(pick ? europe.flows.filter((f) => f.from === pick || f.to === pick).map((f) => [f.from === pick ? f.to : f.from, f]) : []);
+  const rank = (x) => (x.code === pick ? 1e9 : beside.has(x.code) ? 1e6 + beside.get(x.code).mw : 0) + Math.abs(x.netMw || 0);
   for (const x of [...europe.countries].sort((a, b) => rank(b) - rank(a))) {
-    const f = beside.get(x.code), sub = f ? (f.mw < 10 ? 'idle' : `${f.to === euPick ? 'sends' : 'gets'} ${pw(f.mw)}`) : euPick && x.code !== euPick ? '' : x.netMw == null ? '' : inOut(x.netMw);
-    if (euPick ? x.code !== euPick && !f : x.netMw == null) continue;
+    const f = beside.get(x.code), sub = f ? (f.mw < 10 ? 'idle' : `${f.to === pick ? 'sends' : 'gets'} ${pw(f.mw)}`) : pick && x.code !== pick ? '' : x.netMw == null ? '' : inOut(x.netMw);
+    if (pick ? x.code !== pick && !f : x.netMw == null) continue;
     c.font = `700 ${15 * u * big}px system-ui, sans-serif`; const tw = Math.max(c.measureText(x.name).width, c.measureText(sub).width) + 8 * u, th = 35 * u * big;
     const lx = X(x.lon) - tw / 2, ly = Y(x.lat) - th / 2; if (lx < 2 || ly < 2 || lx + tw > w - 2 || ly + th > h - 2) continue;
     if (placed.some((q) => lx < q.x + q.tw && q.x < lx + tw && ly < q.y + q.th && q.y < ly + th)) continue;
@@ -1163,29 +1239,143 @@ function drawEurope() {
   }
   c.textAlign = 'start';
 }
-function pickCountry(code) {
-  clearTimeout(euBack); euPick = code;
-  if (code) { euBack = setTimeout(() => pickCountry(null), 3 * 60e3); override = { view: 'europe', until: Math.max(override?.until || 0, Date.now() + 3 * 60e3) }; }
-  drawEuropeSide(); drawEurope();
-}
-$('emap').addEventListener('click', (e) => {
-  const m = where.emap; if (!m || !europe || Date.now() - lastDrag < 400) return;
-  const box = e.currentTarget.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, lat = (m.Y(0) - y) / m.ky, lon = (x - m.X(0)) / m.kx;
+$('emap').addEventListener('click', (e) => { if (!eflight) tapCountry(e, 'emap'); });
+$('cmap').addEventListener('click', (e) => tapCountry(e, 'cmap'));
+function tapCountry(e, id) {
+  const m = where[id]; if (!m || !europe || Date.now() - lastDrag < 400) return;
+  const box = $(id).getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, lat = (m.Y(0) - y) / m.ky, lon = (x - m.X(0)) / m.kx;
   let hit = euLand.find((r) => r.rings.some((g) => insideRing(g, lat, lon)))?.id;
   if (!europe.countries.some((c) => c.code === hit)) hit = [...europe.countries].map((c) => [Math.hypot(m.X(c.lon) - x, m.Y(c.lat) - y), c.code]).filter(([d]) => d < box.height / 16).sort((a, b) => a[0] - b[0])[0]?.[1];
-  pickCountry(hit && hit !== euPick ? hit : null);
-});
-$('e-list').addEventListener('click', (e) => { const c = e.target.closest('[data-c]')?.dataset.c; if (c) pickCountry(c); });
-$('e-detail').addEventListener('click', (e) => { if (e.target.closest('#e-back')) pickCountry(null); });
+  if (hit && !(id === 'cmap' && hit === country)) openCountry(hit);
+}
+$('view-europe').addEventListener('click', (e) => { const c = e.target.closest('[data-c]')?.dataset.c; if (c && !eflight) openCountry(c); });
+$('view-country').addEventListener('click', (e) => { const c = e.target.closest('[data-c]')?.dataset.c; if (c) openCountry(c); });
 let euZoomBack = null;
 function zoomEurope(by) {
-  euZoom = Math.min(6, Math.max(1, euZoom * by)); clearTimeout(euZoomBack); if (euZoom === 1) delete pan.emap;
-  else { euZoomBack = setTimeout(() => { euZoom = 1; drawEurope(); }, 2 * 60e3); override = { view: 'europe', until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; }
+  if (eflight) return; const z = Math.min(6, Math.max(1, ecam.z * by)); clearTimeout(euZoomBack);
+  if (z === 1) { delete pan.emap; ecam = { ...E_HOME, z }; } else { ecam = { ...ecam, z }; euZoomBack = setTimeout(() => { ecam = { ...E_HOME, z: 1 }; drawEurope(); }, 2 * 60e3); override = { view: 'europe', until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) }; }
   drawEurope();
 }
 $('e-in').addEventListener('click', () => zoomEurope(1.6)); $('e-out').addEventListener('click', () => zoomEurope(1 / 1.6));
 
-function refreshAll() { loadGrid(); loadFreq(); loadTrains(); loadRail(); loadFollow(); loadSteam(); loadPower(); loadEurope(); }
+// The globe -----------------------------------------------------------------------------------------------------------
+// The way into Power: turn it, tap a region, then a country. Regions with no feed say so.
+let world = null, gcam = { lat: 28, lon: 10, z: 1 }, gspinAt = 0, gflight = 0, glast = 0, gcost = 5, glook = null, glookAt = 0, gnote = null, gdrag = null, gmap = null;
+const REGIONS = [
+  { name: 'Europe', lat: 50, lon: 12, view: 'europe', holds: (p) => p.lat > 35 && p.lat < 73 && p.lon > -26 && p.lon < 42 },
+  { name: 'N America', lat: 45, lon: -100, holds: (p) => p.lat > 12 && p.lon < -50 && p.lon > -170 }, { name: 'S America', lat: -15, lon: -60, holds: (p) => p.lat <= 12 && p.lat > -58 && p.lon < -32 && p.lon > -92 },
+  { name: 'Africa', lat: 5, lon: 20, holds: (p) => p.lat <= 37 && p.lat > -36 && p.lon > -20 && p.lon < 52 }, { name: 'Oceania', lat: -25, lon: 135, holds: (p) => p.lat <= -10 && p.lat > -50 && p.lon > 110 },
+  { name: 'Asia', lat: 45, lon: 95, holds: (p) => p.lat > -10 && p.lon >= 40 },
+];
+const inPower = (v) => ['world', 'europe', 'country', 'countrygrid', 'grid', 'power'].includes(v);
+const ease = (f) => (f < 0.5 ? 4 * f ** 3 : 1 - (-2 * f + 2) ** 3 / 2);
+const holdView = (view, ms = 10 * 60e3) => { override = { view, until: Date.now() + ms }; tick(); };
+const globeSize = () => { const cv = $('gmap'), w = cv.clientWidth, h = cv.clientHeight; return { w, h, R: Math.min(w, h) * 0.44, near: (Math.min(h / 3650, w / 3300) * 111 * 180) / Math.PI }; }; // near: as large as the map of Europe is drawn
+async function loadWorld() {
+  if (shown !== 'world') return;
+  try { world ||= prepWorld(await getJson('api/world')); } catch { return; }
+  requestAnimationFrame(globeFrame);
+}
+function globeFrame(now) {
+  if (shown !== 'world' || !world) return;
+  if (gflight || gdrag || now - glast > Math.min(160, Math.max(45, gcost * 3))) { // while it only turns, up to 20 pictures a second, and fewer if they take long: never more than a third of the time
+    const dt = Math.min(200, now - glast); glast = now;
+    if (!gflight && !gdrag && Date.now() > gspinAt && $('sheet').hidden) { gcam.lon = ((gcam.lon - (dt / 1000) * 6 + 540) % 360) - 180; gcam.lat += (22 - gcam.lat) * 0.01; } // once a minute, the way the Earth turns
+    if (!document.hidden) { const t = performance.now(); drawWorld(); gcost += (performance.now() - t - gcost) * 0.1; }
+  }
+  requestAnimationFrame(globeFrame);
+}
+function drawWorld() {
+  const cv = $('gmap'), { w, h, R: small, near } = globeSize(), dpr = devicePixelRatio || 1; if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (!glook || Date.now() - glookAt > 3000) { // the theme's colours and each country's, looked up now and then rather than for every picture
+    glookAt = Date.now(); const theme = document.documentElement.dataset.theme, light = theme === 'light', amber = theme === 'amber', fills = new Map();
+    for (const x of europe?.countries || []) if (x.netMw != null && Math.abs(x.netMw) >= 10) fills.set(x.code, { colour: inOutColour(x.netMw), alpha: 0.45 + Math.min(0.4, Math.abs(x.netMw) / 18000), where: (lat, lon) => lat > 34 && lat < 72.5 && lon > -12 && lon < 45 });
+    glook = { fills, text: css('--text'), dim: css('--dim'), bg: css('--bg'), accent: css('--accent'), sea: light ? '#d5e6f3' : amber ? '#2a1f0e' : '#1f3a66', seaEdge: light ? '#a9c6dd' : amber ? '#120d06' : '#0c1730', land: light ? '#f4f2ea' : amber ? '#5b4520' : '#5a6d90', line: light ? '#7fa0ba' : amber ? '#7a5c26' : '#5b7bb0', glow: light ? '#8fb9da' : amber ? '#b07a1e' : '#4d8fe0', night: light ? 'rgba(40,55,90,.28)' : 'rgba(0,0,0,.3)' };
+  }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const R = small * (near / small) ** Math.max(0, gcam.z - 1), cx = w / 2, cy = h / 2; gmap = { R, cx, cy, tags: [] }; // z: 1 the whole globe, 2 as close as the map of Europe
+  drawGlobe(c, world, gcam, cx, cy, R, glook);
+  if (gcam.z > 1.02) return;
+  const u = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 * (config.textSize === 'large' ? 1.2 : 1), turn = turner(gcam), at = [0, 0, 0];
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const r of REGIONS) {
+    turn(...direction(r.lat, r.lon), at); if (at[2] < 0.3) continue;
+    let x = cx + at[0] * R; const y = cy - at[1] * R, live = !!r.view, note = gnote?.region === r && Date.now() < gnote.until ? 'No feed yet' : null;
+    c.font = `${live ? 750 : 600} ${(live ? 19 : 15) * u}px system-ui, sans-serif`; const label = live ? `${r.name} ›` : note || r.name, tw = c.measureText(label).width + 22 * u, th = (live ? 38 : 26) * u;
+    if (live) x -= tw / 2 + R * 0.2; // beside Europe, over the Atlantic, not on top of it
+    c.globalAlpha = Math.min(1, (at[2] - 0.3) * 5); c.beginPath(); c.roundRect(x - tw / 2, y - th / 2, tw, th, th / 2);
+    c.fillStyle = live ? glook.accent : glook.bg; if (!live) c.globalAlpha *= 0.72; c.fill(); c.fillStyle = live ? glook.bg : note ? glook.text : glook.dim; c.globalAlpha = Math.min(1, (at[2] - 0.3) * 5); c.fillText(label, x, y + 0.5 * u);
+    gmap.tags.push({ r, x, y, tw, th });
+  }
+  c.globalAlpha = 1; c.textAlign = 'start';
+}
+// Turns and closes in (or backs away) over a second or two. The time decides where it has got to, so a slow machine
+// shows fewer pictures, not a longer journey.
+function flyGlobe(to, ms, done) {
+  const from = { ...gcam }, turnBy = ((to.lon - from.lon + 540) % 360) - 180, t0 = performance.now(), me = ++gflight;
+  const step = (now) => {
+    if (gflight !== me) return; if (shown !== 'world') { gflight = 0; return; }
+    const f = Math.min(1, Math.max(0, (now - t0) / ms)), e = ease(f), z = ease(Math.max(0, Math.min(1, to.z > from.z ? (f - 0.25) / 0.75 : f / 0.75)));
+    gcam = { lat: from.lat + (to.lat - from.lat) * e, lon: ((from.lon + turnBy * e + 540) % 360) - 180, z: from.z + (to.z - from.z) * z };
+    if (f < 1) return requestAnimationFrame(step);
+    gflight = 0; done?.();
+  };
+  requestAnimationFrame(step);
+}
+function openGlobe() { // from a region or country it starts close in and backs away; from anywhere else it is simply there
+  const close = ['europe', 'country', 'countrygrid', 'grid', 'power'].includes(shown);
+  gflight = 0; gspinAt = Date.now() + (close ? 3500 : 1500);
+  fade(() => { gcam = close ? { ...E_HOME, z: 2 } : { lat: 22, lon: 10, z: 1 }; holdView('world'); if (world) drawWorld(); }).then(() => { if (close) flyGlobe({ lat: 28, lon: 11.5, z: 1 }, 1500); });
+}
+function openEurope(then) {
+  if (shown === 'world' && world) return flyGlobe({ ...E_HOME, z: 2 }, 1700, () => fade(() => { ecam = { ...E_HOME, z: 1 }; holdView('europe'); }).then(() => then?.()));
+  const from = ['country', 'power'].includes(shown) && europe && euLand ? mapOn(shown) : null;
+  delete pan.emap; clearTimeout(euZoomBack);
+  fade(() => { ecam = { ...E_HOME, z: 1 }; holdView('europe'); if (from) { ecam = matching(from); drawEurope(); } }).then(() => { if (then) then(); else if (from) flyEurope({ ...E_HOME, z: 1 }, 800); });
+}
+function openCountry(code) { // Britain opens at Generators
+  if (shown === 'world') return openEurope(() => setTimeout(() => shown === 'europe' && openCountry(code), 250));
+  const view = code === 'gb' ? 'power' : 'country', ready = code === 'gb' ? fetchPower() : null; country = code;
+  const land = async () => {
+    await Promise.race([ready, new Promise((r) => setTimeout(r, 2500))]); // its figures are fetched on the way there
+    if (shown !== was) return; // something else was chosen meanwhile
+    fade(() => { if (code === 'gb') { pickedPlant = null; $('p-detail').hidden = true; $('p-listcard').hidden = false; pfly = null; pcam = { ...P_HOME }; delete pan.pmap; } holdView(view); ecam = { ...E_HOME, z: 1 }; delete pan.emap; });
+  };
+  const was = shown;
+  if (shown === 'europe' && euLand) return flyEurope(matching(mapOn(view)), 800, land);
+  land();
+}
+const gtap = (e) => { const b = $('gmap').getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+$('gmap').style.touchAction = 'none';
+$('gmap').addEventListener('pointerdown', (e) => { if (gflight || !gmap) return; gdrag = { ...gtap(e), lat: gcam.lat, lon: gcam.lon, moved: false }; try { $('gmap').setPointerCapture(e.pointerId); } catch { /* fine without */ } });
+$('gmap').addEventListener('pointermove', (e) => {
+  if (!gdrag) return; const p = gtap(e), dx = p.x - gdrag.x, dy = p.y - gdrag.y; if (!gdrag.moved && Math.hypot(dx, dy) < 10) return;
+  gdrag.moved = true; const k = 180 / Math.PI / gmap.R; gcam = { z: 1, lat: Math.max(-75, Math.min(75, gdrag.lat + dy * k)), lon: ((gdrag.lon - dx * k + 540) % 360) - 180 };
+});
+$('gmap').addEventListener('pointercancel', () => { gdrag = null; });
+$('gmap').addEventListener('pointerup', (e) => {
+  const d = gdrag; gdrag = null; if (!d) return;
+  gspinAt = Date.now() + 15e3; override = { view: 'world', until: Math.max(override?.until || 0, Date.now() + 2 * 60e3) };
+  if (d.moved) return;
+  const p = gtap(e), tag = gmap.tags.find((t) => Math.abs(p.x - t.x) < t.tw / 2 + 6 && Math.abs(p.y - t.y) < Math.max(t.th / 2, 24)), spot = placeAt(gcam, (p.x - gmap.cx) / gmap.R, (gmap.cy - p.y) / gmap.R);
+  const region = tag?.r || (spot && REGIONS.find((r) => r.holds(spot))); if (!region) return;
+  if (region.view) return openEurope();
+  gnote = { region, until: Date.now() + 4000 }; flyGlobe({ lat: region.lat, lon: region.lon, z: 1 }, 700);
+});
+function drawWorldSide() {
+  if (!europe) return;
+  const known = europe.countries.filter((c) => c.demandMw != null).sort((a, b) => b.demandMw - a.demandMw), top = known.slice(0, 6), gb = known.find((c) => c.code === 'gb');
+  if (gb && !top.includes(gb)) top[top.length - 1] = gb;
+  $('w-regions').innerHTML = `<button class="p-row" data-region="europe"><i class="sh-circle" style="background:var(--accent)"></i><span>Europe<small>${known.length} countries</small></span><b>${pw(known.reduce((s, c) => s + c.demandMw, 0))}</b></button><p class="dim">No feed yet: ${REGIONS.filter((r) => !r.view).map((r) => r.name).join(', ')}</p>`;
+  $('w-list').innerHTML = `<h2>Demand</h2>${top.map((x) => `<button class="p-row" data-c="${x.code}"><i class="sh-${x.netMw == null || Math.abs(x.netMw) < 10 ? 'circle' : x.netMw > 0 ? 'down' : 'triangle'}" style="background:${inOutColour(x.netMw)}"></i><span>${esc(x.name)}</span><b>${pw(x.demandMw)}</b></button>`).join('') || '<p class="dim">Loading</p>'}`;
+}
+$('view-world').addEventListener('click', (e) => {
+  if (gflight) return; if (e.target.closest('[data-region]')) return openEurope();
+  const c = e.target.closest('[data-c]')?.dataset.c; if (c) openCountry(c);
+});
+
+function refreshAll() { loadGrid(); loadAbroad(); loadFreq(); loadTrains(); loadRail(); loadFollow(); loadSteam(); loadPower(); loadEurope(); }
 setInterval(loadPower, 60_000);
 setInterval(loadEurope, 60_000);
 setInterval(loadSteam, 20_000);
@@ -1198,11 +1388,11 @@ setInterval(async () => {
   if (Date.now() - pageSince < 20 * 3600e3 || new Date().getHours() !== 4 || !$('sheet').hidden || !$('setup').hidden || asking) return;
   try { if ((await getJson('healthz')).ok) location.reload(); } catch { /* not now: tried again in five minutes */ }
 }, 5 * 60e3);
-setInterval(loadGrid, 60_000);
+setInterval(() => { loadGrid(); loadAbroad(); }, 60_000);
 setInterval(loadFreq, 15_000);
 setInterval(loadTrains, 30_000);
 setInterval(loadRail, 20_000);
 setInterval(loadFollow, 20_000);
 setInterval(drawFollow, 1000);
-addEventListener('resize', () => { drawMap(); drawPower(); drawEurope(); });
+addEventListener('resize', () => { drawMap(); drawPower(); drawEurope(); drawEurope('cmap'); });
 tick(); pollConfig();

@@ -83,6 +83,7 @@ About ten minutes after the Network Rail login is accepted, over SSH:
 - [ ] Remove the copy installed earlier (it pointed at `localhost`), install this one, enter the key.
 - [ ] "What is the display showing?" → an answer **with a photograph of the screen**. **(untested: needs `grim`)**
 - [ ] "Light theme" → the display changes within ten seconds. "Undo that" → it changes back.
+- [ ] Power, then Globe: does it turn smoothly? Tap Europe, then a country: does the zoom look right? Does the Pi stay cool?
 - [ ] "Add a screen showing the time in large figures" → it appears as a tab; the preview reports no errors.
       Then change it once more: the screen must show the second version. **(a fault I fixed blind)**
 - [ ] Switch the display off at the wall, restart Claude Desktop, ask "is the display on?" →

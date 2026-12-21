@@ -22,12 +22,12 @@ export const COUNTRIES = [
   ['xk', 'Kosovo', 42.6, 20.9, 0],
 ].map(([code, name, lat, lon, borders]) => ({ code, name, lat, lon, borders: !!borders }));
 // Britain's own figures are live from Elexon. The rest only ever appear at the far end of a border.
-const OTHERS = [['gb', 'Great Britain', 52.8, -1.5], ['al', 'Albania', 41.1, 20.1], ['md', 'Moldova', 47.2, 28.5], ['tr', 'Türkiye', 40.2, 29.5], ['by', 'Belarus', 53.6, 28.0], ['ru', 'Russia', 55.6, 36.0], ['ma', 'Morocco', 34.6, -5.0], ['mt', 'Malta', 35.9, 14.4]].map(([code, name, lat, lon]) => ({ code, name, lat, lon }));
+const OTHERS = [['gb', 'Britain', 52.8, -1.5], ['al', 'Albania', 41.1, 20.1], ['md', 'Moldova', 47.2, 28.5], ['tr', 'Türkiye', 40.2, 29.5], ['by', 'Belarus', 53.6, 28.0], ['ru', 'Russia', 55.6, 36.0], ['ma', 'Morocco', 34.6, -5.0], ['mt', 'Malta', 35.9, 14.4]].map(([code, name, lat, lon]) => ({ code, name, lat, lon }));
 export const PLACES = new Map([...COUNTRIES, ...OTHERS].map((c) => [c.code, c]));
 const OWN = new Set(COUNTRIES.map((c) => c.code));
 const plain = (s) => String(s).toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
 const BY_NAME = new Map([...PLACES.values()].map((c) => [plain(c.name), c.code]));
-for (const [n, c] of [['Czech Republic', 'cz'], ['United Kingdom', 'gb'], ['UK', 'gb'], ['Bosnia and Herzegovina', 'ba'], ['Bosnia-Herzegovina', 'ba'], ['Bosnia', 'ba'], ['North Macedonia', 'mk'], ['Macedonia', 'mk'], ['Turkey', 'tr'], ['Slovak Republic', 'sk'], ['Republic of Moldova', 'md'], ['Russian Federation', 'ru']]) BY_NAME.set(plain(n), c);
+for (const [n, c] of [['Czech Republic', 'cz'], ['United Kingdom', 'gb'], ['Great Britain', 'gb'], ['UK', 'gb'], ['Bosnia and Herzegovina', 'ba'], ['Bosnia-Herzegovina', 'ba'], ['Bosnia', 'ba'], ['North Macedonia', 'mk'], ['Macedonia', 'mk'], ['Turkey', 'tr'], ['Slovak Republic', 'sk'], ['Republic of Moldova', 'md'], ['Russian Federation', 'ru']]) BY_NAME.set(plain(n), c);
 export const codeOf = (name) => BY_NAME.get(plain(name)) || null;
 
 // Reading each source ------------------------------------------------------------------------------------------------
@@ -46,39 +46,61 @@ export function parsePower(j) {
   const count = (r) => Object.entries(r.values).filter(([id, v]) => v != null && !/share|residual/i.test(name.get(id) || id)).length;
   const full = Math.max(0, ...rows.map(count)); if (full < 2) return null;
   const row = rows.findLast((r) => count(r) >= full * 0.85 && Object.entries(r.values).some(([id, v]) => v > 0 && fuelOf(name.get(id) || id))); if (!row) return null;
-  const by = {}; let demand = null;
-  for (const [id, v] of Object.entries(row.values)) {
-    const n = name.get(id) || id; if (v == null) continue;
-    if (/^load$/i.test(n)) demand = Math.round(v);
-    const f = fuelOf(n); if (f) by[f] = (by[f] || 0) + v;
+  const read = (r) => {
+    const by = {}; let demand = null, trade = null;
+    for (const [id, v] of Object.entries(r.values)) {
+      const n = name.get(id) || id; if (v == null) continue;
+      if (/^load$/i.test(n)) demand = Math.round(v); else if (/trading/i.test(n)) trade = Math.round(v); // trade: positive is into the country
+      const f = fuelOf(n); if (f) by[f] = (by[f] || 0) + v;
+    }
+    return { by, demand, trade };
+  };
+  const { by, demand, trade } = read(row), at = Date.parse(row.timestamp);
+  // The 24 hours up to then, a point every half hour at most, for the chart.
+  const history = []; for (const r of rows) {
+    const t = Date.parse(r.timestamp); if (t < at - 24 * HOUR || t > at || count(r) < full * 0.85 || t - (history.at(-1)?.t ?? 0) < 29 * 60e3) continue;
+    const h = read(r), p = { t }; for (const [k, v] of Object.entries(h.by)) if (v > 0) p[k] = Math.round(v); if (h.trade > 0) p.imports = h.trade; history.push(p);
   }
-  return { at: Date.parse(row.timestamp), ...mixOf(by), demandMw: demand };
+  return { at, ...mixOf(by), demandMw: demand, tradeMw: trade, history };
 }
 // Its borders: positive is into the country asked about. → [{ from, to, mw (from → to), at }]
+// Borders not reported yet arrive as exactly 0, not as a gap. So zeros at the end are taken as "not in yet" and the
+// reading before them used, with its own time; once they have lasted two and a half hours the border really is idle.
+const lastReal = (rows, id) => {
+  const known = rows.filter((r) => r.values[id] != null), last = known.at(-1); if (!last || last.values[id] !== 0) return last;
+  const real = known.findLast((r) => r.values[id] !== 0); return real && Date.parse(last.timestamp) - Date.parse(real.timestamp) < 2.5 * HOUR ? real : last;
+};
 export function parseFlows(code, j) {
   const scale = j?.unit === 'MW' ? 1 : 1000, out = [];
   for (const s of j?.series || []) {
     const other = codeOf(s.name); if (!other || other === code) continue;
-    const row = (j.data || []).findLast((r) => r.values[s.id] != null); if (!row) continue;
+    const row = lastReal(j.data || [], s.id); if (!row) continue;
     out.push({ from: other, to: code, mw: Math.round(row.values[s.id] * scale), at: Date.parse(row.timestamp) });
   }
   return out;
 }
 const num = (s) => { const t = String(s ?? '').replace(/[^\d-]/g, ''); return /\d/.test(t) ? Number(t) : null; };
 // Statnett's table of the Nordic and Baltic countries now. → Map code → { at, genMw, demandMw, netMw (positive in) }
+// This feed now and then sends a figure with most of a country missing (Norway generating 1.2 GW, not 19). So a reading
+// is dropped if it means more trade than the country's cables and lines can carry (MW, rounded up), or if the
+// generation given by fuel does not add up to the total.
+const MOST_TRADE = { no: 10000, se: 12000, dk: 10000, fi: 6000, ee: 3000, lv: 3500, lt: 3500 }, PARTS = ['NuclearData', 'HydroData', 'ThermalData', 'WindData', 'NotSpecifiedData'];
 export function parseNordic(j) {
   const out = new Map(), cell = (list, cc) => num((j[list] || []).find((c) => c.countryCode === cc)?.value);
   for (const c of j?.ProductionData || []) {
     const cc = c.countryCode; if (!cc || !PLACES.has(cc.toLowerCase())) continue;
     const genMw = cell('ProductionData', cc), demandMw = cell('ConsumptionData', cc);
-    if (genMw != null && demandMw != null) out.set(cc.toLowerCase(), { at: j.MeasuredAt, genMw, demandMw, netMw: cell('NetExchangeData', cc) ?? demandMw - genMw });
+    if (genMw == null || demandMw == null) continue;
+    const code = cc.toLowerCase(), netMw = cell('NetExchangeData', cc) ?? demandMw - genMw, parts = PARTS.map((p) => cell(p, cc)).filter((x) => x != null);
+    if (Math.max(Math.abs(netMw), Math.abs(demandMw - genMw)) > (MOST_TRADE[code] ?? Infinity) || (parts.length && Math.abs(parts.reduce((s, x) => s + x, 0) - genMw) > Math.max(300, genMw * 0.15))) continue;
+    out.set(code, { at: j.MeasuredAt, genMw, demandMw, netMw });
   }
   return out;
 }
 export function parseFrance(r) {
   if (!r || r.consommation == null) return null;
   const v = (k) => Number(r[k]) || 0;
-  return { at: Date.parse(r.date_heure), demandMw: r.consommation, netMw: r.ech_physiques ?? null, ...mixOf({ nuclear: v('nucleaire'), wind: v('eolien'), solar: v('solaire'), hydro: v('hydraulique'), gas: v('gaz'), coal: v('charbon'), other: v('fioul'), biomass: v('bioenergies') }) };
+  return { at: Date.parse(r.date_heure), gramsPerKwh: r.taux_co2 ?? null, demandMw: r.consommation, netMw: r.ech_physiques ?? null, ...mixOf({ nuclear: v('nucleaire'), wind: v('eolien'), solar: v('solaire'), hydro: v('hydraulique'), gas: v('gaz'), coal: v('charbon'), other: v('fioul'), biomass: v('bioenergies') }) };
 }
 export function parseDanish(r) {
   if (!r) return [];
@@ -129,7 +151,7 @@ async function askNext(kind) {
   const key = `${kind}:${code}`, again = (now - askedAt < 2 * HOUR ? 1 : 2.5) * HOUR; // less often while nobody is looking
   asks[kind]++;
   try {
-    const r = await fetch(`${EC}/${kind === 'power' ? 'public_power' : 'cbpf'}?country=${code}&start=${Math.floor(now / 1000) - 10 * 3600}&end=${Math.floor(now / 1000)}`, { headers: { 'user-agent': 'gridboard/0.1 (desk display)', accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
+    const r = await fetch(`${EC}/${kind === 'power' ? 'public_power' : 'cbpf'}?country=${code}&start=${Math.floor(now / 1000) - (kind === 'power' ? 28 : 10) * 3600}&end=${Math.floor(now / 1000)}`, { headers: { 'user-agent': 'gridboard/0.1 (desk display)', accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
     if (r.status === 429) return Math.min(600, Math.max(45, Number(r.headers.get('retry-after')) || 60)) * 1000; // too soon: the same one again later
     due.set(key, now + again); tried.add(key);
     if (r.status === 404) return 31e3; // nothing published for this country at the moment
@@ -160,4 +182,51 @@ export async function europeSnapshot(config) {
     loading: tried.size < of ? { done: tried.size, of } : null, // all are in about a quarter of an hour after starting
     stale: [n.error && 'nordic', f.error && 'france', d.error && 'denmark', error && 'energy-charts'].filter(Boolean),
   };
+}
+
+// One country's Grid screen --------------------------------------------------------------------------------------------
+// The same shape as /api/grid gives for Britain, so the same screen draws it.
+// Grams of CO2 for each kWh, the figures NESO uses for Britain; hydro, nuclear, wind and solar count as none.
+const GRAMS = { coal: 937, gas: 394, biomass: 120, other: 300 };
+export const gramsOf = (mix) => { const total = mix.reduce((s, m) => s + m.mw, 0); return total ? Math.round(mix.reduce((s, m) => s + m.mw * (GRAMS[m.key] || 0), 0) / total) : null; };
+export function gridOf(code, snapshot, power, france) {
+  const c = snapshot.countries.find((x) => x.code === code); if (!c) return null;
+  // The mix and the trade beside it are of the same moment: scheduled trade with an hourly mix, metered with a live one.
+  const own = c.mix, scheduled = !!power && c.mixAt === power.at && power.tradeMw != null, trade = scheduled ? power.tradeMw : c.netMw, rows = own.map(({ key, label, mw }) => ({ key, label, mw }));
+  if (own.length && trade > 0) rows.push({ key: 'imports', label: 'Net import', mw: trade });
+  const totalMw = rows.reduce((s, m) => s + m.mw, 0), flows = snapshot.flows.filter((f) => f.from === code || f.to === code);
+  return {
+    code, name: c.name, live: c.live, at: c.at, dataAt: c.mixAt, demandMw: c.demandMw, genMw: c.genMw, ...(scheduled && c.at === c.mixAt ? { netMw: trade, scheduled } : { netMw: c.netMw, scheduled: false }), totalMw, // beside a live demand figure, the live exchange
+    mix: rows.map((m) => ({ ...m, pct: (m.mw / totalMw) * 100 })).sort((a, b) => b.mw - a.mw),
+    interconnectors: flows.map((f) => ({ country: PLACES.get(f.from === code ? f.to : f.from).name, mw: f.to === code ? f.mw : -f.mw, at: f.at, live: f.live, links: [] })),
+    carbon: { national: !own.length ? null : code === 'fr' && france?.gramsPerKwh != null ? { actual: france.gramsPerKwh, source: 'RTE' } : { estimate: gramsOf(own) }, region: null },
+    zone: zoneOf(code), history: power?.history || [], embeddedWindMw: 0, weather: null, stale: snapshot.stale || [], loading: snapshot.loading || null,
+  };
+}
+export async function countryGrid(code, config) {
+  if (!OWN.has(code)) return null;
+  const snapshot = await europeSnapshot(config); return gridOf(code, snapshot, got.power.get(code), code === 'fr' ? (await france()).value : null);
+}
+// The mains frequency is the same everywhere on one connected grid. Ireland's own is not published; Belarus and
+// Russia are on another. Denmark is on two: this gives the one for Jutland.
+const ZONES = { continental: { name: 'Continental Europe', normal: 0.05 }, nordic: { name: 'Nordic', normal: 0.1 } };
+export const zoneOf = (code) => (['no', 'se', 'fi'].includes(code) ? 'nordic' : ['gb', 'ie', 'by', 'ru'].includes(code) || !PLACES.has(code) ? null : 'continental');
+export function thin(points, everyMs = 15e3) { const out = []; for (const p of points) if (p.hz > 45 && p.hz < 55 && p.t - (out.at(-1)?.t ?? 0) >= everyMs) out.push(p); const last = points.at(-1); if (last && out.length && out.at(-1).t !== last.t && last.hz > 45 && last.hz < 55) out.push(last); return out; }
+let nordicHz = [];
+// New readings after the ones held; the held ones are dropped if too old, or if there is a hole between.
+export function joinHz(held, fresh, from) {
+  const last = held.at(-1)?.t ?? 0, first = fresh[0]?.t ?? 0; if (!fresh.length) return held.filter((p) => p.t >= from);
+  return thin([...(first - last > 90e3 ? [] : held.filter((p) => p.t >= from)), ...fresh.filter((p) => p.t > last || first - last > 90e3)]);
+}
+export async function countryFrequency(code) {
+  const zone = zoneOf(code); if (!zone) return { zone: null, latest: null, points: [] };
+  const from = Date.now() - 22 * 60e3;
+  const h = zone === 'nordic'
+    ? await cached('hz-nordic', 14e3, async () => {
+      // Statnett gives only the last minute, so the 20 minutes build up here while the screen is looking.
+      const j = await getJson(`https://driftsdata.statnett.no/restapi/Frequency/BySecond?From=${from}`), minute = j.Measurements.map((hz, i) => ({ t: j.StartPointUTC + i * j.PeriodTickMs, hz }));
+      return nordicHz = joinHz(nordicHz, minute, from);
+    })
+    : await cached('hz-continental', 31e3, async () => { const j = await getJson(`${EC}/frequency?region=DE-Freiburg&start=${Math.floor(from / 1000)}&end=${Math.floor(Date.now() / 1000)}`); return thin(j.data.filter((r) => r.values.frequency != null).map((r) => ({ t: Date.parse(r.timestamp), hz: r.values.frequency }))); });
+  const points = h.value || []; return { zone: ZONES[zone].name + (code === 'dk' ? ' (west)' : ''), normal: ZONES[zone].normal, latest: points.at(-1) || null, points, stale: !!h.error };
 }

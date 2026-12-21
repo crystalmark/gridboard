@@ -41,12 +41,12 @@
       <p id="g-note"></p>
     </div>
     <div class="g-bottom">
-      <div class="card g-freq" data-panel="frequency">
-        <h2>Grid frequency</h2>
+      <div class="card g-freq" id="g-freq" data-panel="frequency">
+        <h2>Grid frequency <small id="hz-zone"></small></h2>
         <svg id="hz-dial" viewBox="0 0 400 200"></svg>
         <div class="freq"><b id="hz">–</b><span>Hz</span><em id="hz-note"></em></div>
         <svg id="hz-spark" viewBox="0 0 400 70" preserveAspectRatio="none"></svg>
-        <div class="axis"><span>20 min ago</span><span>now</span></div>
+        <div class="axis"><span id="hz-from"></span><span id="hz-to"></span></div>
       </div>
       <div class="card g-deck" id="g-deck">
         <div class="g-deck-head"><h2 id="g-title"></h2><div id="g-dots"></div></div>
@@ -108,6 +108,27 @@
     </div>
   </section>
 
+  <section id="view-world" class="view" hidden>
+    <div class="t-map card"><canvas id="gmap"></canvas><div class="e-key"><span><i class="sh-triangle" style="background:var(--export)"></i>Exporting</span><span><i class="sh-down" style="background:var(--wind)"></i>Importing</span></div></div>
+    <div class="t-side">
+      <div class="card"><h2>Regions</h2><div id="w-regions"></div></div>
+      <div class="card grow"><div id="w-list"></div></div>
+    </div>
+  </section>
+
+  <section id="view-country" class="view" hidden>
+    <div class="g-top">
+      <div class="g-stat"><h2>Demand</h2><div class="g-big"><b id="c-demand">–</b><span></span></div><small id="c-at"></small></div>
+      <div class="g-stat"><h2>Generation</h2><div class="g-big"><b id="c-gen">–</b><span></span></div><small id="c-top"></small></div>
+      <div class="g-stat"><h2>Net exchange</h2><div class="g-big"><b id="c-net">–</b><span></span></div><small id="c-dir"></small></div>
+    </div>
+    <div class="g-src" id="c-mixcard"><h2>Generation mix <span id="c-mixat"></span></h2><div id="c-mix" class="g-bar"></div><p id="c-note"></p></div>
+    <div class="c-bottom">
+      <div class="t-map card"><canvas id="cmap"></canvas></div>
+      <div class="card"><h2><span id="c-name"></span> borders</h2><div id="c-borders"></div></div>
+    </div>
+  </section>
+
   <section id="view-europe" class="view" hidden>
     <div class="t-map card">
       <canvas id="emap"></canvas>
@@ -117,7 +138,6 @@
     <div class="t-side">
       <div class="card" id="e-about"><h2>Europe</h2><div id="e-summary"></div></div>
       <div class="card grow" id="e-listcard"><div id="e-list"></div></div>
-      <div class="card grow" id="e-detail" hidden></div>
     </div>
   </section>
 

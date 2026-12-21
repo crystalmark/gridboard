@@ -1,25 +1,25 @@
 // Logic shared by the display (browser) and the server/tests (Node): defaults, validation and "which view now?".
-export const VIEWS = ['grid', 'power', 'europe', 'trains', 'steam', 'follow'];
-// The menu at the top: two groups, and within Power a choice of region. Every built-in view is in exactly one place.
+export const VIEWS = ['world', 'europe', 'country', 'countrygrid', 'grid', 'power', 'trains', 'steam', 'follow'];
+// The menu at the top: two groups. Power is a journey: the globe, a region, then a country's own screens.
 export const MENU = [
-  { label: 'Power', regions: [{ label: 'Britain', views: ['grid', 'power'] }, { label: 'Europe', views: ['europe'] }] },
-  { label: 'Trains', regions: [{ label: '', views: ['trains', 'steam', 'follow'] }] },
+  { label: 'Power', first: 'world', views: ['world', 'europe', 'country', 'countrygrid', 'grid', 'power'] },
+  { label: 'Trains', first: 'trains', views: ['trains', 'steam', 'follow'] },
 ];
-export const VIEW_NAMES = { grid: 'Grid', power: 'Generators', europe: 'Europe', trains: 'Departures', steam: 'Steam', follow: 'Following' }; // as written on the screen
-export const menuPlace = (view) => { for (const group of MENU) for (const region of group.regions) if (region.views.includes(view)) return { group, region }; return null; };
+export const VIEW_NAMES = { world: 'Globe', europe: 'Europe', country: 'Map', countrygrid: 'Grid', grid: 'Grid', power: 'Generators', trains: 'Departures', steam: 'Steam', follow: 'Following' }; // as written on the screen
 export const PANELS = ['mix', 'frequency', 'carbon', 'interconnectors', 'history', 'producers', 'weather'];
 export const THEMES = ['dark', 'light', 'amber'];
 export const ORIENTATIONS = ['landscape', 'portrait', 'landscape-flipped', 'portrait-flipped'];
 export const MAP_LAYERS = ['plain', 'street', 'terrain', 'satellite'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 // The display's data routes a custom view (and Claude, through read_data) may read. Nothing else on the display.
-export const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|europe|europe\/outlines|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
+export const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|world|europe|europe\/grid|europe\/freq|europe\/outlines|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
 
 export const DEFAULT_CONFIG = {
   view: 'auto',                    // 'grid' | 'trains' | 'auto' (take turns) | the name of a custom view
   rotateSeconds: 60,               // how long each view stays up when view is 'auto'
   rotateViews: ['grid', 'trains'], // what 'auto' takes turns between
   schedule: [],                    // [{ from: '06:30', to: '09:30', view: 'trains', days: ['mon', ...] }] first match wins
+  country: 'fr',                   // which country 'country' and 'countrygrid' show (Britain has 'grid' and 'power' instead)
   station: { crs: 'YRK', name: 'York' },
   destination: null,               // { crs, name }: only show trains calling there
   viewBefore: null,                // what `view` was before a train was followed, to go back to afterwards
@@ -54,6 +54,9 @@ export function mergeConfig(current, patch, customViews = []) {
       case 'view':
         if (v !== 'auto' && !viewOk(v)) return bad(`Unknown view "${v}". Choose from: auto, ${[...VIEWS, ...customViews].join(', ')}.`);
         c.view = v; break;
+      case 'country':
+        if (typeof v !== 'string' || !/^[a-z]{2}$/.test(v) || v === 'gb') return bad('country must be a two-letter country code such as fr. For Britain use the view "grid".');
+        c.country = v; break;
       case 'rotateSeconds':
         if (!Number.isFinite(v) || v < 10 || v > 3600) return bad('rotateSeconds must be between 10 and 3600.');
         c.rotateSeconds = Math.round(v); break;
