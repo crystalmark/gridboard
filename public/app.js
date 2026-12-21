@@ -107,7 +107,8 @@ async function loadGrid() {
   if (config.panels.producers !== false) getJson('api/power').then((p) => { power = p; drawProducers(); }, () => {});
   const chip = (id, idx) => { $(id).textContent = idx || ''; $(id).className = 'chip ' + String(idx || '').replace(/\s/g, ''); };
   const n = g.carbon.national, r = g.carbon.region;
-  $('ci-nat').textContent = n ? n.actual ?? n.forecast : '–'; chip('ci-nat-idx', n?.index);
+  $('ci-nat').textContent = n ? n.actual ?? n.forecast ?? n.estimate ?? '–' : '–'; chip('ci-nat-idx', n?.index || (n?.estimate != null ? 'est.' : ''));
+  carbonEst = !!n && n.actual == null && n.forecast == null && n.estimate != null;
   $('ci-reg').textContent = r ? r.forecast : '–'; chip('ci-reg-idx', r?.index); $('ci-reg-name').textContent = r?.name || 'Local';
   $('links').innerHTML = g.interconnectors.map((c) => {
     const mw = Math.round(c.mw), dir = mw > 20 ? 'in' : mw < -20 ? 'out' : 'idle';
@@ -653,8 +654,9 @@ $('history').addEventListener('click', (e) => {
 });
 const freqSheet = () => openSheet(`<h1>Grid frequency</h1><p><span class="big">${esc($('hz').textContent)}</span> Hz ${esc($('hz-note').textContent)}</p>
   <p class="dim">Target 50.000 Hz · operational limits 49.8–50.2 · below 50: demand exceeds generation</p>`);
+let carbonEst = false;
 const carbonSheet = () => openSheet(`<h1>Carbon intensity</h1><p><span class="big">${esc($('ci-nat').textContent)}</span> gCO₂/kWh Britain · <b>${esc($('ci-reg').textContent)}</b> ${esc($('ci-reg-name').textContent)}</p>
-  <p class="dim">CO₂ emitted per kWh consumed, now</p>`);
+  <p class="dim">CO₂ emitted per kWh consumed, now</p>${carbonEst ? '<p class="dim">NESO figure unavailable · Britain estimated from the mix · no local figure</p>' : ''}`);
 
 // The rotating panel: the last 24 hours, the largest generators and the interconnectors take turns. A tap on its
 // heading moves on and holds that page for two minutes.
@@ -774,7 +776,7 @@ function flyTo(to) {
   const step = (now) => { if (pfly !== t0) return; const f = Math.min(1, (now - t0) / 600), e = 1 - (1 - f) ** 3; pcam = { lat: from.lat + (to.lat - from.lat) * e, lon: from.lon + (to.lon - from.lon) * e, z: from.z * (to.z / from.z) ** e }; drawPower(); mapTools('pmap'); if (f < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
-const FUEL_NAME = { gas: 'Gas', nuclear: 'Nuclear', biomass: 'Biomass', hydro: 'Hydro', storage: 'Pumped storage', wind: 'Wind', other: 'Battery' };
+const FUEL_NAME = { gas: 'Gas', nuclear: 'Nuclear', biomass: 'Biomass', hydro: 'Hydro', storage: 'Pumped storage', wind: 'Wind', battery: 'Battery', other: 'Other' };
 const CI_COLOUR = { 'very low': '#3ddc84', low: '#8fc15c', moderate: '#f6c945', high: '#ef7d45', 'very high': '#ff5d5d' };
 const CUT = '#b18cff';
 const pw = (mw) => (Math.abs(mw) >= 1000 ? `${(mw / 1000).toFixed(1)} GW` : `${Math.round(mw)} MW`);

@@ -1,10 +1,10 @@
 /* Everything is sized in rem and 1rem is 1/80 of the screen width: 16px on the 1280×720 panel, and the same layout
    at any size on a desk monitor. */
 :root { --bg:#0b1220; --card:#131c2e; --line:#24304a; --text:#e8eef7; --dim:#93a1b8; --accent:#5ec8ff; --good:#52d39a; --warn:#ffb648; --bad:#ff6b6b;
-  --wind:#3ec9a7; --solar:#f6c945; --gas:#ef7d45; --nuclear:#a48bf0; --biomass:#8fc15c; --hydro:#4aa6e8; --storage:#7fd8e6; --imports:#e07ab1; --other:#8a94a6;
+  --wind:#3ec9a7; --solar:#f6c945; --gas:#ef7d45; --nuclear:#a48bf0; --biomass:#8fc15c; --hydro:#4aa6e8; --storage:#7fd8e6; --imports:#e07ab1; --other:#8a94a6; --battery:#8a94a6;
   --board:#0a0f1a; --board-text:#ffc533; }
 [data-theme=light] { --bg:#f4f1ea; --card:#ffffff; --line:#d9d3c6; --text:#1b2430; --dim:#5d6878; --accent:#0b6fb8; --good:#16855a; --warn:#b36b00; --bad:#c62828;
-  --wind:#159a7c; --solar:#d9a400; --gas:#d9601f; --nuclear:#7a5fd6; --biomass:#5f9a2c; --hydro:#1f7fc9; --storage:#2aa5b8; --imports:#c4508f; --other:#6f7a8c;
+  --wind:#159a7c; --solar:#d9a400; --gas:#d9601f; --nuclear:#7a5fd6; --biomass:#5f9a2c; --hydro:#1f7fc9; --storage:#2aa5b8; --imports:#c4508f; --other:#6f7a8c; --battery:#6f7a8c;
   --board:#1b2430; --board-text:#ffd45e; }
 [data-theme=amber] { --bg:#0a0a0a; --card:#141210; --line:#3a2c10; --text:#ffb000; --dim:#b37b00; --accent:#ffd27a; --good:#ffd27a; --warn:#ff8a00; --bad:#ff5a3c;
   --board:#000; --board-text:#ffb000; }

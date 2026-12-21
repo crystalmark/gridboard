@@ -19,7 +19,7 @@ const NEWER = [
   ['Coalburn battery', 55.59, -3.89, /^COALB-/], ['Blackhillock battery', 57.52, -2.95, /^BLHLB-/], ['Pillswood battery', 53.78, -0.44, /^PILLB-/],
   ['Thurrock battery', 51.47, 0.39, /^THURB-/], ['South Kyle', 55.33, -4.33, /^SOKYW-/], ['Wilton battery', 54.59, -1.1, /^LIONB-/],
 ];
-const FUEL = { CCGT: 'gas', OCGT: 'gas', NUCLEAR: 'nuclear', BIOMASS: 'biomass', NPSHYD: 'hydro', PS: 'storage', WIND: 'wind', OTHER: 'other', OIL: 'other', BATTERY: 'other' }; // coal units are all closed: left out
+const FUEL = { CCGT: 'gas', OCGT: 'gas', NUCLEAR: 'nuclear', BIOMASS: 'biomass', NPSHYD: 'hydro', PS: 'storage', WIND: 'wind', OTHER: 'other', OIL: 'other', BATTERY: 'battery' }; // coal units are all closed: left out
 
 function csv(text) {
   const rows = []; let row = [], cell = '', quoted = false;
@@ -105,7 +105,8 @@ async function plants() {
     const known = list.filter((u) => ref.has(u) && ref.get(u).fuelType !== 'COAL'); if (!known.length) return null;
     name = name.replace(/\s*-\s*$/, '').replace(/ (Power Station|Generator|G)$/i, '').trim();
     const count = {}; for (const u of known) { const f = FUEL[ref.get(u).fuelType]; if (f) count[f] = (count[f] || 0) + (+ref.get(u).generationCapacity || 1); }
-    const fuel = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0]; if (!fuel) return null;
+    let fuel = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0]; if (!fuel) return null;
+    if (/ battery$/i.test(name)) fuel = 'battery'; // Elexon files grid batteries under "other"
     const cap = Math.round(known.reduce((s, u) => s + Math.max(0, +ref.get(u).generationCapacity || 0), 0));
     return { name, lat: +lat.toFixed(3), lon: +lon.toFixed(3), fuel, cap, units: known };
   };

@@ -278,3 +278,10 @@ test('power cut: a file damaged mid-write is replaced by the copy from the last 
   put(nodePath.join(dir, 'secrets.json'), '{"NR_FE'); secretsX.openSecrets(dir);
   assert.equal(secretsX.secret('NR_FEED_USER'), 'someone', 'the rail login survives too');
 });
+
+import * as srcX from '../server/sources.js';
+test('carbon estimate: output times NESO factors over everything generated and imported', () => {
+  const rows = [{ fuelType: 'CCGT', generation: 10000 }, { fuelType: 'NUCLEAR', generation: 5000 }, { fuelType: 'WIND', generation: 9000 }, { fuelType: 'INTFR', generation: 2000 }, { fuelType: 'INTNED', generation: -1000 }];
+  assert.equal(srcX.estimateCarbon(rows, 1000, 3000), Math.round((10000 * 394 + 2000 * 53) / 30000)); // the export is left out
+  assert.equal(srcX.estimateCarbon([]), null);
+});

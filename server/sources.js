@@ -119,6 +119,22 @@ const weather = (place) => cached(`wx:${place.lat},${place.lon}`, 10 * 60_000, a
   return { tempC: c.temperature_2m, windMph: c.wind_speed_10m, windDeg: c.wind_direction_10m, cloudPct: c.cloud_cover, rainMm: c.precipitation, code: c.weather_code };
 });
 
+// The carbon service is sometimes down for hours. The national figure is then estimated the way NESO works it out:
+// each source's output times its published grams of CO2 per kWh (api.carbonintensity.org.uk/intensity/factors),
+// over everything generated and imported. The Belgian, Norwegian and Danish cables are not in that list: theirs are
+// approximate. Regional figures cannot be estimated (output is not published by region).
+const GRAMS = { CCGT: 394, OCGT: 651, COAL: 937, OIL: 935, BIOMASS: 120, OTHER: 300, NUCLEAR: 0, WIND: 0, NPSHYD: 0, PS: 0 };
+const GRAMS_FROM = { France: 53, Netherlands: 474, Ireland: 458, Belgium: 180, Norway: 10, Denmark: 150 };
+export function estimateCarbon(rows, solarMw = 0, embeddedWindMw = 0) {
+  let mw = solarMw + embeddedWindMw, grams = 0;
+  for (const r of rows) {
+    const g = r.fuelType in GRAMS ? GRAMS[r.fuelType] : GRAMS_FROM[LINKS[r.fuelType]?.[1]], out = r.generation || 0;
+    if (g == null || out <= 0) continue; // an export, or something not counted
+    mw += out; grams += out * g;
+  }
+  return mw > 0 ? Math.round(grams / mw) : null;
+}
+
 export async function gridSnapshot(config) {
   const parts = { fuel: latestFuel(), solar: solar(), carbon: carbonNational(), embedded: embedded(), region: carbonRegion(config.postcode), history: history(), weather: weather(config.place) };
   const got = Object.fromEntries(await Promise.all(Object.entries(parts).map(async ([k, p]) => [k, await p])));
@@ -131,7 +147,7 @@ export async function gridSnapshot(config) {
     dataAt: v('fuel')?.at || null,
     ...(m || { mix: [], totalMw: 0, exportsMw: 0, interconnectors: [] }),
     embeddedWindMw,
-    carbon: { national: v('carbon')?.intensity || null, region: v('region') ? { name: v('region').name, ...v('region').intensity } : null },
+    carbon: { national: v('carbon')?.intensity || (v('fuel') ? { forecast: null, actual: null, index: null, estimate: estimateCarbon(v('fuel').rows, v('solar')?.mw || 0, embeddedWindMw) } : null), region: v('region') ? { name: v('region').name, ...v('region').intensity } : null },
     history: v('history') || [],
     weather: v('weather') ? { place: config.place.name, ...v('weather') } : null,
     stale,
