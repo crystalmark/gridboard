@@ -19,10 +19,12 @@ PROFILE="${XDG_RUNTIME_DIR:-/tmp}/gridboard-chromium"
     if [ -n "$seen" ] && [ "$quiet" -ge 6 ]; then quiet=0; pkill -f -- "--user-data-dir=$PROFILE" || true; fi
   done
 ) &
+# --password-store=basic: without it the desktop asks for a new "keyring" password on top of the display.
 while true; do
   # A crash must not leave a "restore pages?" bubble on a screen with no keyboard.
   sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"Crashed"/"exit_type":"Normal"/' "$PROFILE/Default/Preferences" 2>/dev/null || true
   "$BROWSER" --user-data-dir="$PROFILE" --disk-cache-size=33554432 --kiosk --noerrdialogs --disable-infobars --no-first-run --disable-session-crashed-bubble --disable-features=Translate \
+    --password-store=basic \
     --overscroll-history-navigation=0 --disable-pinch --check-for-update-interval=31536000 --ozone-platform=wayland http://localhost:3002/
   sleep 2
 done

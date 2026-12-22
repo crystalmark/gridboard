@@ -11,6 +11,8 @@ HOME_DIR=$(getent passwd "$RUN_AS" | cut -d: -f6)
 
 apt-get update
 apt-get install -y grim wlr-randr curl avahi-daemon ca-certificates gnupg
+# The browser that shows the display (kiosk.sh). Raspberry Pi OS (Trixie) ships without one: it asks on first use.
+command -v chromium >/dev/null || command -v chromium-browser >/dev/null || apt-get install -y chromium || apt-get install -y chromium-browser
 # Node 22 or later (package.json). Raspberry Pi OS ships an older one, so it comes from NodeSource's signed apt
 # repository, which brings npm with it. Needs the 64-bit Raspberry Pi OS.
 node_ok() { command -v node >/dev/null && node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)'; }
@@ -83,7 +85,16 @@ udevadm control --reload 2>/dev/null || true; udevadm trigger --subsystem-match=
 
 # The screen: never blank, the name gridboard.local on the network, and the kiosk at login.
 raspi-config nonint do_blanking 1 || true
+# The desktop's own on-screen keyboard stays off: the setup screen has one, and the two would cover each other.
+raspi-config nonint do_squeekboard S3 || true
 [ "$(hostname)" = gridboard ] || raspi-config nonint do_hostname gridboard || true
+# Announce that name over IPv4 only. As wifi comes up the IPv6 address changes, the name is announced twice, and the
+# Pi can take its own first announcement for another device and call itself gridboard-2 (seen on a mesh network).
+AVAHI=/etc/avahi/avahi-daemon.conf
+if [ -f "$AVAHI" ]; then
+  sed -i -E 's/^#?use-ipv6=.*/use-ipv6=no/; s/^#?publish-aaaa-on-ipv4=.*/publish-aaaa-on-ipv4=no/' "$AVAHI"
+  systemctl restart avahi-daemon || true
+fi
 install -m 755 "$SRC/pi/kiosk.sh" /opt/gridboard/pi/kiosk.sh
 sudo -u "$RUN_AS" mkdir -p "$HOME_DIR/.config/labwc"
 AUTOSTART="$HOME_DIR/.config/labwc/autostart"
