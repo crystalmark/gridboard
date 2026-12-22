@@ -5,7 +5,7 @@ export const MENU = [
   { label: 'Power', first: 'world', views: ['world', 'europe', 'country', 'countrygrid', 'grid', 'power'] },
   { label: 'Trains', first: 'trains', views: ['trains', 'steam', 'follow'] },
 ];
-export const VIEW_NAMES = { world: 'Globe', europe: 'Europe', country: 'Map', countrygrid: 'Grid', grid: 'Grid', power: 'Generators', trains: 'Departures', steam: 'Steam', follow: 'Following' }; // as written on the screen
+export const VIEW_NAMES = { world: 'Globe', europe: 'Europe', country: 'Map', countrygrid: 'Grid', grid: 'Grid', power: 'Generators', trains: 'Station', steam: 'Steam', follow: 'Following' }; // as written on the screen
 export const PANELS = ['mix', 'frequency', 'carbon', 'interconnectors', 'history', 'producers', 'weather'];
 export const THEMES = ['dark', 'light', 'amber'];
 export const ORIENTATIONS = ['landscape', 'portrait', 'landscape-flipped', 'portrait-flipped'];
@@ -23,9 +23,11 @@ export const DEFAULT_CONFIG = {
   station: { crs: 'YRK', name: 'York' },
   destination: null,               // { crs, name }: only show trains calling there
   viewBefore: null,                // what `view` was before a train was followed, to go back to afterwards
-  follow: null,                    // { from: {crs,name}, to: {crs,name} } a journey, { charter: id } a steam special, or { train: id } one live train
+  follow: null,                    // { from: {crs,name}, to: {crs,name} } a journey, { charter: id } a steam special, { train: id } one live train,
+                                   // or { plan: 'C12345|2026-12-22' } one train of the timetable
   steam: { site: { name: 'York', lat: 53.958, lon: -1.0932 }, miles: 10, alerts: true, tags: {} }, // the steam finder
   followMiles: 9,                  // how many miles the follow map shows from top to bottom
+  board: 'departures',             // the station board on the Trains screen: 'departures' | 'arrivals'
   trainRows: 6,
   mapArea: 'region',               // the train map: 'region' (about 50 miles around the station) or 'britain'
   panels: { mix: true, frequency: true, carbon: true, interconnectors: true, history: true, producers: true, weather: true },
@@ -87,6 +89,7 @@ export function mergeConfig(current, patch, customViews = []) {
         if (v === null) { c.follow = null; break; }
         if (typeof v?.charter === 'string' && /^[\w-]{2,20}$/.test(v.charter)) { c.follow = { charter: v.charter }; break; }
         if (typeof v?.train === 'string' && /^[0-9A-Z]{10}$/.test(v.train)) { c.follow = { train: v.train }; break; }
+        if (typeof v?.plan === 'string' && /^[A-Z0-9]{2,8}\|\d{4}-\d\d-\d\d$/.test(v.plan)) { c.follow = { plan: v.plan }; break; }
         for (const end of ['from', 'to']) if (!v?.[end] || !/^[A-Z]{3}$/.test(v[end].crs) || typeof v[end].name !== 'string') return bad('follow needs a "from" and a "to" station, each with a three-letter code and a name.');
         if (v.from.crs === v.to.crs) return bad('The two ends of the journey must be different stations.');
         c.follow = { from: { crs: v.from.crs, name: v.from.name.slice(0, 40) }, to: { crs: v.to.crs, name: v.to.name.slice(0, 40) } }; break;
@@ -105,6 +108,9 @@ export function mergeConfig(current, patch, customViews = []) {
       case 'mapLayer':
         if (!MAP_LAYERS.includes(v)) return bad(`mapLayer must be one of: ${MAP_LAYERS.join(', ')}.`);
         c.mapLayer = v; break;
+      case 'board':
+        if (!['departures', 'arrivals'].includes(v)) return bad('board must be "departures" or "arrivals".');
+        c.board = v; break;
       case 'mapArea':
         if (!['region', 'britain'].includes(v)) return bad('mapArea must be "region" or "britain".');
         c.mapArea = v; break;

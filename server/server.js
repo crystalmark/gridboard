@@ -9,7 +9,7 @@ import { openStore, useHome } from './store.js';
 import { gridSnapshot, frequency } from './sources.js';
 import { powerSnapshot, plantDetail, REGIONS } from './power.js';
 import { europeSnapshot, startEurope, countryGrid, countryFrequency } from './europe.js';
-import { departures } from './trains.js';
+import { departures, arrivals } from './trains.js';
 import { findStation } from './stations.js';
 import { handleMcp } from './mcp.js';
 import { extensionFile } from './zip.js';
@@ -17,6 +17,7 @@ import { openAccess } from './access.js';
 import { wifiStatus, wifiJoin } from './wifi.js';
 import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nationalSnapshot, onVstp, vstpStatus, useSchedules } from './national.js';
 import { followSnapshot } from './follow.js';
+import { plannedJourney } from './board.js';
 import { keepScreenTurned, turnNow, keepBrightness, dimNow, canDim } from './screen.js';
 import { startSchedule, scheduleStatus, addVstp, findSchedule } from './schedule.js';
 import { steamSnapshot, sampleCharters, liveCharters, approach } from './charters.js';
@@ -211,6 +212,7 @@ const server = http.createServer(async (req, res) => {
       const before = s.config.view !== 'follow' ? { viewBefore: s.config.view } : {}; // what to go back to afterwards
       if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow', ...before }; why = `follow ${from.name} to ${to.name}`; } }
       if (b.do === 'followTrain') { const t = trainById(String(b.id || '')); if (t?.canFollow) { patch = { follow: { train: t.id }, view: 'follow', ...before }; why = `follow ${t.headcode}`; } }
+      if (b.do === 'followPlan') { const t = plannedJourney(String(b.plan || '')); if (!t) return json(res, 200, { ok: false, message: 'That train has finished its run.' }); patch = { follow: { plan: String(b.plan) }, view: 'follow', ...before }; why = `follow the ${t.title}`; }
       if (b.do === 'unfollow') { const r = store.unfollow(); return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true }); }
       if (b.do === 'place' && typeof b.name === 'string') { patch = { place: { name: b.name, lat: Number(b.lat), lon: Number(b.lon) }, ...(b.postcode ? { postcode: String(b.postcode) } : {}) }; why = `place ${b.name}`; }
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }
@@ -222,8 +224,9 @@ const server = http.createServer(async (req, res) => {
       if (b.do === 'turn') { patch = { orientation: ORIENTATIONS[(ORIENTATIONS.indexOf(s.config.orientation) + 1) % ORIENTATIONS.length] }; why = 'screen turned'; }
       if (b.do === 'view') { patch = { view: String(b.view) }; why = `view ${b.view}`; }
       if (b.do === 'mapArea') { patch = { mapArea: s.config.mapArea === 'britain' ? 'region' : 'britain' }; why = 'map area'; }
+      if (b.do === 'board') { patch = { board: String(b.board) }; why = `${b.board} board`; }
       if (!patch) return json(res, 200, { ok: false, message: 'That station is not one the display knows.' });
-      const r = store.update(patch, why);
+      const r = store.update(patch, why, { quiet: b.do === 'board' }); // flicking between the boards is not a step to undo
       if (!r.error && b.do === 'turn') turnNow(store.get().config.orientation);
       if (!r.error && b.do === 'night') dimNow(brightness());
       return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true });
@@ -256,6 +259,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/trains') {
       const pick = (q, fallback) => (q ? findStation(q).station || fallback : fallback);
       const rows = Math.min(10, Math.max(1, Number(url.searchParams.get('rows')) || s.config.trainRows));
+      if (url.searchParams.get('board') === 'arrivals') return json(res, 200, arrivals({ station: pick(url.searchParams.get('station'), s.config.station), rows }));
       return json(res, 200, await departures({ station: pick(url.searchParams.get('station'), s.config.station), destination: url.searchParams.has('to') ? pick(url.searchParams.get('to'), null) : s.config.destination, rows }));
     }
     if (p === '/api/place/search') {

@@ -71,6 +71,14 @@ export async function departures({ station, destination, rows = 6 }) {
   }
 }
 
+// Trains due in. The rail key covers National Rail's departures only (arrivals are a separate product), so these are
+// always made from the timetable and live lateness; without the Network Rail login, samples.
+export function arrivals({ station, rows = 6 }) {
+  if (secret('NR_FEED_USER')) return timetableBoard({ station, rows, arriving: true }) || { station, board: 'arrivals', generatedAt: new Date().toISOString(), services: [], messages: [], sample: false, error: 'No timetable held' };
+  const b = sampleBoard(station, rows);
+  return { ...b, board: 'arrivals', services: b.services.map((s) => ({ ...s, origin: s.destination, destination: station.name, calls: [{ name: s.destination, time: '' }] })) };
+}
+
 // Is this key accepted? 'yes', 'no', or 'unknown' when the service could not be reached to ask.
 export async function checkRailKey(key) {
   try {

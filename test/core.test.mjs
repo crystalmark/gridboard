@@ -473,6 +473,24 @@ test('departure board from the timetable: advertised times, booked platforms, li
   assert.equal(timetableBoard({ station, destination: { crs: 'KEI', name: 'Keighley' }, rows: 6 }, ten, planned, live).services.length, 3);
   assert.equal(timetableBoard({ station, destination: { crs: 'YRK', name: 'York' }, rows: 6 }, ten, planned, live).services.length, 0);
   assert.equal(departuresFrom('ZZZ', ten, ten + 1), null);
+  // Arrivals from the same timetable: where each comes from, the stops before, and none that are already in.
+  const { arrivalsAt } = await import('../server/schedule.js');
+  const due = arrivalsAt('LDS', ten - 90 * 60e3, ten + 3 * 3600e3), leeds = { crs: 'LDS', name: 'Leeds' };
+  assert.deepEqual(due.map((p) => [p.uid, p.due - ten, p.platform]), [['B1', 30 * 60e3, '5'], ['B5', 45 * 60e3, '5'], ['B2', 60 * 60e3, '5'], ['B3', 90 * 60e3, '5']]);
+  assert.deepEqual(due[0].calls.map((c) => c.name), ['Skipton', 'Keighley']);
+  assert.deepEqual(arrivalsAt('SKI', ten - 90 * 60e3, ten + 3 * 3600e3), [], 'a train that starts here does not arrive');
+  const on = { connected: true, cancelled: new Set(['B2']), by: new Map([['B1', [{ late: 0, at: 2, start, seenAt: ten }]], ['B5', [{ id: 'L5', late: 7, at: 1, start: due[1].start, seenAt: ten }]]]) };
+  const ab = timetableBoard({ station: leeds, rows: 6, arriving: true }, ten + 29 * 60e3, due, on);
+  assert.equal(ab.board, 'arrivals');
+  assert.deepEqual(ab.services.map((s) => [s.due, s.expected, s.origin, s.plan]), [['10:45', '10:52', 'Skipton', 'B5|2026-12-19'], ['11:00', 'Cancelled', 'Skipton', 'B2|2026-12-19'], ['11:30', 'On time', 'Skipton', 'B3|2026-12-19']]);
+  // Following one of them: its timetable until it reports, then the live train; nothing once it is over.
+  const { plannedJourney } = await import('../server/board.js'), { plannedTrain } = await import('../server/schedule.js');
+  const run3 = plannedJourney('B3|2026-12-19', ten, plannedTrain('B3|2026-12-19'), on);
+  assert.equal(run3.title, '11:00 Skipton to Leeds'); assert.equal(run3.seen, false); assert.equal(run3.calls.length, 3);
+  assert.equal(plannedJourney('B5|2026-12-19', ten, plannedTrain('B5|2026-12-19'), on, (id) => id), 'L5');
+  assert.equal(plannedJourney('B3|2026-12-19', ten + 2 * 3600e3, plannedTrain('B3|2026-12-19'), on), null); assert.equal(plannedTrain('B3|2020-01-01'), null);
+  assert.deepEqual(mergeConfig(DEFAULT_CONFIG, { follow: { plan: 'C12345|2026-12-19' } }).config.follow, { plan: 'C12345|2026-12-19' });
+  assert.match(mergeConfig(DEFAULT_CONFIG, { board: 'both' }).error, /arrivals/);
 });
 test('Europe: each source read, one figure per border, live over old, arrows the way power goes', async () => {
   const { parsePower, parseFlows, parseNordic, parseFrance, parseDanish, britain, combine } = await import('../server/europe.js');

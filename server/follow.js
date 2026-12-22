@@ -5,6 +5,7 @@ import { departures, sampleBoard } from './trains.js';
 import { placeOf, trainJourney } from './national.js';
 import { secret } from './secrets.js';
 import { charterJourney } from './charters.js';
+import { plannedJourney } from './board.js';
 
 const london = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 // "14:32" → the moment nearest to now with that UK wall-clock time (trains near midnight belong to tomorrow or yesterday).
@@ -47,6 +48,10 @@ export async function followSnapshot(config, now = Date.now()) {
   if (f.train) { // one live train picked off the map: its own timetable, moved by how late it is running
     const train = trainJourney(f.train, now);
     return { configured: true, live: f.train, from: null, to: null, sample: false, now, train, after: [], error: train ? null : 'That train has finished its run.' };
+  }
+  if (f.plan) { // one train off the arrivals board, whether or not it has set off
+    const train = plannedJourney(f.plan, now);
+    return { configured: true, live: f.plan, from: null, to: null, sample: false, now, train, after: [], error: train ? null : 'That train has finished its run.' };
   }
   const id = `${f.from.crs}>${f.to.crs}`;
   if (memory.id !== id) { memory.id = id; memory.trains.clear(); }

@@ -387,3 +387,10 @@ h2, #status { font-size:calc(1rem * var(--s)); } #weather { font-size:calc(1.1re
 #hz-zone { font-size:calc(.95rem * var(--s)); font-weight:400; margin-left:.4rem; } #history-names .none { left:50%; top:50%; color:var(--dim); font-weight:400; }
 /* Upright, the line under the generation mix may take two lines: it names the blocks too narrow for a label. */
 @media (orientation:portrait) { #view-grid #g-note { white-space:normal; } }
+/* Departures or arrivals, beside the station's name. */
+.board-head { align-items:center; } .board-head small { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#which { display:flex; flex:none; border:.1rem solid #3a4560; border-radius:.7rem; overflow:hidden; }
+#which button { font:inherit; font-size:1.05rem; font-weight:600; min-height:max(48px, 2.9rem); padding:0 .9rem; color:#aeb9cc; background:none; border:0; border-bottom:.2rem solid transparent; }
+#which button + button { border-left:.1rem solid #3a4560; }
+#which button[aria-pressed=true] { color:#fff; background:#2a3b57; border-bottom-color:var(--board-text); }
+.sheet-rows button[data-goto] { min-height:48px; }

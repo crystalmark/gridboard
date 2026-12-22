@@ -119,10 +119,10 @@ export function applyTrust(state, msg, now = Date.now()) {
 }
 // What the live feed knows of each train, by its schedule number: for the departure board built from the timetables
 // (server/board.js). → Map uid → [{ late (min), at (place along its timetable, or null), start (ms its timetable
-// begins, or null), seenAt }], and the schedule numbers of trains cancelled today.
+// begins, or null), seenAt, id }], and the schedule numbers of trains cancelled today.
 export function liveByUid() {
   const by = new Map();
-  for (const t of live.trains.values()) { const uid = t.uid || t.plan?.uid; if (!uid) continue; const l = by.get(uid) || []; l.push({ late: t.late || 0, at: t.anchor ? t.anchor.i : null, start: t.plan ? t.plan.route[0].t : null, seenAt: t.seenAt }); by.set(uid, l); }
+  for (const [id, t] of live.trains) { const uid = t.uid || t.plan?.uid; if (!uid) continue; const l = by.get(uid) || []; l.push({ id, late: t.late || 0, at: t.anchor ? t.anchor.i : null, start: t.plan ? t.plan.route[0].t : null, seenAt: t.seenAt }); by.set(uid, l); }
   const cancelled = new Set(); for (const id of live.cancelled) { const u = live.uids?.get(id) || live.uidsBefore?.get(id); if (u) cancelled.add(u); }
   return { by, cancelled, connected: live.connected, started: live.started };
 }

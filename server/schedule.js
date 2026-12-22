@@ -189,6 +189,30 @@ export function departuresFrom(crs, from, to) {
   }
   return out.sort((a, b) => a.due - b.due);
 }
+// The same for arrivals: every advertised train due to stop at one station, with where it comes from and, in `calls`,
+// the stops it makes before this one.
+export function arrivalsAt(crs, from, to) {
+  const gi = GEO.findIndex((g) => g[4] === crs); if (gi < 0 || !state.all.some((r) => r.pub)) return null;
+  const out = [];
+  for (const r of state.all) {
+    if (!r.pub) continue;
+    const base = midnight(r.date), first = base + (r.pts[0] & 8191) * 30e3; if (first > to || first < from - 30 * 3600e3) continue;
+    for (let i = 1; i < r.pts.length; i++) {
+      if (Math.floor(r.pts[i] / 16384) !== gi) continue;
+      const pub = r.pub.split(','), [platform, , arr] = (pub[i] || '').split('/'); if (!arr) continue;
+      const due = base + hhmm(arr, (r.pts[i] & 8191) / 2) * 60e3; if (due < from || due > to) continue;
+      const calls = [];
+      for (let k = 0; k < i; k++) { const [, d, a] = (pub[k] || '').split('/'); if (!d && !a) continue; const g = GEO[Math.floor(r.pts[k] / 16384)]; calls.push({ name: g[1], crs: g[4] || null, t: base + hhmm(d || a, (r.pts[k] & 8191) / 2) * 60e3 }); }
+      if (calls.length) out.push({ uid: r.uid, date: r.date, headcode: r.headcode, atoc: r.atoc, i, start: first, due, platform: platform || '', calls });
+    }
+  }
+  return out.sort((a, b) => a.due - b.due);
+}
+// One train of the timetable, by schedule number and day ("C12345|2026-12-22"). → { uid, atoc, headcode, route } or null.
+export function plannedTrain(key) {
+  const [uid, date] = String(key || '').split('|'), r = state.all.find((x) => x.uid === uid && x.date === date);
+  return r ? { uid, atoc: r.atoc, headcode: r.headcode, route: unpack(r.pts, midnight(r.date)) } : null;
+}
 export const scheduleStatus = () => ({ date: state.date, specials: state.list.length, trains: state.all.length, latePlans: state.vstp.length, fetchedAt: state.fetchedAt || null, error: state.error, busy: state.busy });
 // Today's specials with real clock times: [{ uid, headcode, operator, route:[{name,lat,lon,t,stop}] }].
 export function specialsToday(now = Date.now()) {

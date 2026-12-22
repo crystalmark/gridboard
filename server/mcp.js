@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { brightnessAt, VIEW_MAY_READ, VIEWS, PANELS, THEMES, DAYS, ORIENTATIONS, MAP_LAYERS, londonNow, resolveView } from '../public/shared.js';
 import { findStation, STATIONS } from './stations.js';
 import { gridSnapshot, frequency } from './sources.js';
-import { departures } from './trains.js';
+import { departures, arrivals } from './trains.js';
 import { followSnapshot } from './follow.js';
 import { steamSnapshot } from './charters.js';
 import { europeSnapshot, codeOf, PLACES } from './europe.js';
@@ -38,7 +38,7 @@ A custom view is ONE self-contained HTML document (inline CSS and JavaScript, no
 The display serves these (fetch them with a relative address like "/api/grid"). Before writing code against one, call read_data to see what it returns right now. Any figure can be null when its source is down (NESO's carbon service often is): write x ?? "–", never assume a number, and check an array has rows before using row 0.
 - /api/grid → { dataAt, totalMw, exportsMw, embeddedWindMw, mix:[{key,label,mw,pct}] (wind, solar, gas, nuclear, biomass, hydro, storage, imports, other), interconnectors:[{country,mw,links:[{name,mw}]}] (positive = importing, 0 = idle, null = no reading), carbon:{national:{forecast,actual,index,estimate (only when NESO's service is down: worked out from the mix; say it is an estimate)},region:{name,forecast,index}|null} (forecast, actual and index are null while the estimate is in use; region is null when NESO is down), history:[{t, wind, solar, gas, ...}] (24 h, half-hourly, MW), weather:{place,tempC,windMph,windDeg,cloudPct,rainMm,code}, stale:[] (names of the parts that are out of date, e.g. "carbon") }. Refresh every 60 s or slower.
 - /api/freq → { latest:{t,hz}, points:[{t,hz}] } (20 minutes at 15-second steps). Refresh every 15 s or slower.
-- /api/trains?station=SKI&to=LDS&rows=8 → { station:{crs,name}, services:[{due,expected,status (ontime|late|cancelled|unknown),destination,platform,operator,coaches,reason,calls:[{name,time}]}], messages:[], sample, source } (sample:true means made-up trains because no rail login is installed: say so on screen; source:"timetable" means real trains from the timetable with live lateness, where coaches is null and reason is empty). Refresh every 30 s or slower.
+- /api/trains?station=SKI&to=LDS&rows=8 (departures, or with &board=arrivals the trains due in: those have origin, and calls are the stops before this one) → { station:{crs,name}, services:[{due,expected,status (ontime|late|cancelled|unknown),destination,platform,operator,coaches,reason,calls:[{name,time}]}], messages:[], sample, source } (sample:true means made-up trains because no rail login is installed: say so on screen; source:"timetable" means real trains from the timetable with live lateness, where coaches is null and reason is empty). Refresh every 30 s or slower.
 - /api/rail → the national picture: { sample, centre:{name,lat,lon}, trains:[[lat,lon,code,lat2,lon2,id]] (code 0 on time, 1 5+ min late, 2 15+ min late, 3 freight, 4 cancelled, 5 steam or special; id can be null; lat2,lon2 is where it will be 40 seconds after the positions were worked out, age ms ago, so a view can move the dot between the two), stats:{moving,movingAnHourAgo,passenger,onTime,onTimePct,late15,avgLate15,cancelledToday,cancelledPct}, series:[{t,passenger,freight}] (today, every 10 min), disruption:{level,where,count,maxLate,text}|null, age (ms since the positions were worked out) } (movingAnHourAgo and cancelledPct are null until there is enough history). /api/rail/train?id=<id> → one train: { headcode, operator, from, to, departs, place, lat, lon, lateMin, kind, next:{name,at}, canFollow } (404 once it has finished). /api/rail/tracks?lat=53.96&lon=-2.02&km=20 → { lines:[[lat,lon,lat2,lon2]] }, the railway near a point.. /api/rail/stations → { stations:[[lat,lon]], labels:[{name,lat,lon}] } for drawing a map. Refresh /api/rail every 20 s or slower.
 - /api/follow → the train being followed (after follow_train): { configured (false, with nothing else, when no train is being followed), sample, now, train:{title,operator,lateMin,calls:[{name,lat,lon,t}]} } with t in epoch ms; train is null when none on that journey is showing.
 - /api/power → the power map's data: { plants:[{i,name,lat,lon,fuel (gas|nuclear|biomass|hydro|storage|wind|battery),cap,mw,cut,reported}] (cut = MW a unit has been told to turn down), curtailedMw, cables:[{name,country,mw,at:[lat,lon,lat2,lon2]}], regions:[{id,name,operator,intensity,index}] (intensity and index are missing when NESO is down), skies:[[lat,lon,windMph,windDeg,cloudPct]] }. /api/power/regions → [{id, rings:[[lat,lon,lat,lon,…]]}], the outlines of the 14 electricity regions, for drawing a map of Britain. /api/power/plant?i=<i> → { name, fuel, cap, units, history:[{t,mw}] (24 h), stale }. Refresh /api/power every 60 s or slower.
@@ -110,9 +110,9 @@ export function createMcp({ store, device, access }) {
     { rules: z.array(z.object({ from: z.string(), to: z.string(), view: z.string(), days: z.array(z.enum(DAYS)).optional() })) },
     async ({ rules }) => done(store.update({ schedule: rules }, 'schedule'), rules.length ? `The schedule now has ${rules.length} rule${rules.length > 1 ? 's' : ''}.` : 'The schedule is cleared.'));
 
-  tool('set_station', 'Choose the railway station whose departures are shown, by name or three-letter code, and optionally show only trains calling at one destination ("to"). Pass to: "" to show all trains again. rows is how many trains to list (3–10). map chooses what the train map shows: "region" (about 50 miles around the station) or "britain".',
-    { station: z.string().optional(), to: z.string().optional(), rows: z.number().int().optional(), map: z.enum(['region', 'britain']).optional() },
-    async ({ station, to, rows, map }) => {
+  tool('set_station', 'Choose the railway station whose departures are shown, by name or three-letter code, and optionally show only trains calling at one destination ("to"). Pass to: "" to show all trains again. rows is how many trains to list (3–10). map chooses what the train map shows: "region" (about 50 miles around the station) or "britain". board chooses "departures" or "arrivals" (arrivals list every train due in; "to" does not apply to them).',
+    { station: z.string().optional(), to: z.string().optional(), rows: z.number().int().optional(), map: z.enum(['region', 'britain']).optional(), board: z.enum(['departures', 'arrivals']).optional() },
+    async ({ station, to, rows, map, board }) => {
       const patch = {}; const notes = [];
       for (const [field, q] of [['station', station], ['destination', to]]) {
         if (q === undefined) continue;
@@ -124,10 +124,11 @@ export function createMcp({ store, device, access }) {
       }
       if (rows !== undefined) patch.trainRows = rows;
       if (map) patch.mapArea = map;
+      if (board) patch.board = board; else if (to) patch.board = 'departures'; // trains to somewhere are departures
       if (!Object.keys(patch).length) return fail('Say which station, destination or number of rows to set.');
       const r = store.update(patch, 'station');
       const c = store.get().config;
-      return done(r, `Departures are from ${c.station.name}${c.destination ? `, trains calling at ${c.destination.name} only` : ''}. ${notes.join(' ')}`);
+      return done(r, c.board === 'arrivals' ? `Arrivals at ${c.station.name}. ${notes.join(' ')}` : `Departures are from ${c.station.name}${c.destination ? `, trains calling at ${c.destination.name} only` : ''}. ${notes.join(' ')}`);
     });
 
   tool('follow_train', 'Follow a train along a journey, e.g. "follow the train between Skipton and Leeds": the screen switches to a close-up map that travels with the next train from one station to the other, with its next stop, a countdown, how late it is and the stops still to come. When that train arrives the screen picks up the next one. Give station names or three-letter codes. zoom_miles optionally sets how many miles the map shows from top to bottom.',
@@ -228,8 +229,8 @@ export function createMcp({ store, device, access }) {
         const snap = await followSnapshot(c), t = snap.train, p = t && trainAt(t.calls, Date.now());
         lines.push(t ? `Following the ${t.title}${snap.sample ? ' (SAMPLE train)' : ''}: ${p.state === 'waiting' ? `leaves ${t.calls[0].name} in ${Math.round(p.etaMs / 60e3)} min` : p.state === 'arrived' ? 'arrived' : `${p.state}, next stop ${t.calls[p.next].name} in ${Math.round(p.etaMs / 60e3)} min, about ${p.speedMph} mph`}, ${t.lateMin ? t.lateMin + ' min late' : 'on time'}.` : 'Following, but no train on that journey is on the departure board just now.');
       } else if (view === 'trains') {
-        const b = await departures({ station: c.station, destination: c.destination, rows: c.trainRows });
-        lines.push(`${b.station.name} departures${b.sample ? ' (SAMPLE trains: no rail key installed)' : b.source === 'timetable' ? ' (from the timetable with live lateness: no National Rail key is installed, so no platform changes, delay reasons or coach counts)' : ''}:`, ...b.services.map((x) => `  ${x.due} ${x.destination} plat ${x.platform || '-'} ${x.expected}`));
+        const due = c.board === 'arrivals', b = due ? arrivals({ station: c.station, rows: c.trainRows }) : await departures({ station: c.station, destination: c.destination, rows: c.trainRows });
+        lines.push(due ? `${b.station.name} arrivals${b.sample ? ' (SAMPLE trains)' : ' (timetable with live lateness)'}:` : `${b.station.name} departures${b.sample ? ' (SAMPLE trains: no rail key installed)' : b.source === 'timetable' ? ' (from the timetable with live lateness: no National Rail key is installed, so no platform changes, delay reasons or coach counts)' : ''}:`, ...b.services.map((x) => `  ${x.due} ${due ? `from ${x.origin}` : x.destination} plat ${x.platform || '-'} ${x.expected}`));
       } else if (!VIEWS.includes(view)) {
         let n = device.notes?.(view) || { loadedAt: 0, notes: [] };
         // A view that has only just loaded has not had time to report its errors: give it a few seconds.
