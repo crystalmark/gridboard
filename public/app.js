@@ -332,10 +332,11 @@ function mapTools(id) {
   const box = $(id).parentElement; let el = box.querySelector('.map-tools');
   if (!el) {
     el = document.createElement('div'); el.className = 'map-tools'; el.innerHTML = '<button class="back" hidden></button><button class="layers">Map</button><em class="map-credit"></em>'; box.append(el);
-    el.querySelector('.back').addEventListener('click', () => recentre(id));
+    el.querySelector('.back').addEventListener('click', () => (id === 'pmap' && powerZoomed() ? unfocusPlant(true) : recentre(id)));
     el.querySelector('.layers').addEventListener('click', () => openSheet(`<h1>Map</h1><p class="dim">Background layer</p><div class="sheet-actions">${MAP_LAYERS.map((l) => actBtn(l[0].toUpperCase() + l.slice(1), { do: 'mapLayer', layer: l }, config.mapLayer === l ? 'main' : '')).join('')}</div>`));
   }
-  const back = el.querySelector('.back'); back.hidden = !pan[id]; back.textContent = id === 'fmap' ? 'Back to the train' : 'Re-centre';
+  const back = el.querySelector('.back'); const all = id === 'pmap' && powerZoomed(); // zoomed in on the generators: the way back out
+  back.hidden = !pan[id] && !all; back.textContent = all ? 'Show all Britain' : id === 'fmap' ? 'Back to the train' : 'Re-centre';
   el.querySelector('.map-credit').textContent = TILES[config.mapLayer]?.credit || '';
 }
 for (const id of ['map', 'fmap', 'smap', 'pmap', 'emap', 'cmap']) {
@@ -953,6 +954,7 @@ const P_HOME = { lat: 55.15, lon: -2.6, z: 1 };
 let pcam = { ...P_HOME }, pfly = null;      // where the map is looking, and the move in progress
 const pOnly = new Set();                    // fuels picked in the key: none picked shows everything
 const pShown = (p) => !pOnly.size || pOnly.has(p.fuel) || (pOnly.has('cut') && p.fuel === 'wind' && p.cut >= 20);
+const powerZoomed = () => pcam.z > 1.01 || pickedPlant != null;
 function flyTo(to) {
   const from = { ...pcam }, t0 = performance.now(); delete pan.pmap; clearTimeout(panBack.pmap); pfly = t0;
   const step = (now) => { if (pfly !== t0) return; const f = Math.min(1, (now - t0) / 600), e = 1 - (1 - f) ** 3; pcam = { lat: from.lat + (to.lat - from.lat) * e, lon: from.lon + (to.lon - from.lon) * e, z: from.z * (to.z / from.z) ** e }; drawPower(); mapTools('pmap'); if (f < 1) requestAnimationFrame(step); };
@@ -1340,7 +1342,7 @@ function openCountry(code) { // Britain opens at Generators
   const land = async () => {
     await Promise.race([ready, new Promise((r) => setTimeout(r, 2500))]); // its figures are fetched on the way there
     if (shown !== was) return; // something else was chosen meanwhile
-    fade(() => { if (code === 'gb') { pickedPlant = null; $('p-detail').hidden = true; $('p-listcard').hidden = false; pfly = null; pcam = { ...P_HOME }; delete pan.pmap; } holdView(view); ecam = { ...E_HOME, z: 1 }; delete pan.emap; });
+    fade(() => { if (code === 'gb') { pickedPlant = null; $('p-detail').hidden = true; $('p-listcard').hidden = false; pfly = null; pcam = { ...P_HOME }; delete pan.pmap; mapTools('pmap'); } holdView(view); ecam = { ...E_HOME, z: 1 }; delete pan.emap; });
   };
   const was = shown;
   if (shown === 'europe' && euLand) return flyEurope(matching(mapOn(view)), 800, land);
