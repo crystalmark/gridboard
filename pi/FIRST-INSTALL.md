@@ -157,9 +157,12 @@ About ten minutes after the Network Rail login is accepted, over SSH:
 - [ ] Delete any test views. Take a card image now if you want one with your wifi on it.
 - [ ] Decide about your own access. The reset forgets every allowed computer and switches password login off;
       add `--keep-keys` to keep your Mac allowed in.
-- [ ] `sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail --keep-place`
-      It prints the display key and switches the Pi off.
-- [ ] Power on once more: it opens on the setup screen with no wifi known. Unplug without joining.
+- [ ] `sudo /opt/gridboard/pi/reset-for-gift.sh`
+      Keeps the rail logins, station and place. It prints the display key and switches the Pi off.
+- [ ] Power on once more: it asks for the wifi and nothing else, and your own network says "saved". Unplug without
+      joining: once joined, it would join your network by itself again.
+- For someone who must not have your logins, use `sudo /opt/gridboard/pi/factory-reset.sh` instead, and change the
+  rail key and Network Rail password afterwards.
 - [ ] Take an image of the finished card.
 - [ ] The card for Dad: the display's address (`gridboard.local`), the key, and "ask Claude on the Mac".
 

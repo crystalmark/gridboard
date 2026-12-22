@@ -28,7 +28,7 @@ import { writeFileSync } from 'node:fs';
 import { writeSafe } from './safe.js';
 import os from 'node:os';
 import qrcode from 'qrcode-generator';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -55,6 +55,7 @@ const brightness = () => (Date.now() < awakeUntil ? 100 : brightnessAt(store.get
 keepBrightness(brightness);
 // Setup has been gone through (or skipped) once: the display no longer opens on it.
 const SETUP_FILE = path.join(DATA, 'setup.json');
+const WIFI_ONLY_FILE = path.join(DATA, 'wifi-only'); // left by pi/reset-for-gift.sh: everything else is set up already
 const SITES = { rail: 'https://raildata.org.uk', nr: 'https://publicdatafeeds.networkrail.co.uk' };
 // The backdrop of the train map never changes while the server runs: every station as [lat, lon], and the big ones named.
 const BIG = ['Leeds', 'York', 'Manchester Piccadilly', 'Sheffield', 'Newcastle', 'Carlisle', 'Preston', 'Liverpool Lime Street', 'Birmingham New Street', 'London Kings Cross', 'Bristol Temple Meads', 'Cardiff Central', 'Edinburgh', 'Glasgow Central', 'Doncaster', 'Crewe', 'Nottingham', 'Skipton', 'Bradford Forster Square', 'Lancaster', 'Hull', 'Darlington', 'Harrogate', 'Keighley', 'Settle', 'Blackpool North', 'Huddersfield', 'Halifax', 'Scarborough', 'Middlesbrough', 'Inverness', 'Aberdeen', 'Norwich', 'Plymouth', 'Brighton', 'Exeter St Davids', 'Ilkley', 'Morecambe', 'Blackburn', 'Burnley Manchester Road', 'Wakefield Westgate', 'Reading', 'Peterborough', 'Stoke-on-Trent', 'Derby', 'Leicester', 'Oxford', 'Cambridge', 'Southampton Central', 'Swansea', 'Holyhead', 'Penzance', 'Fort William', 'Perth', 'Dundee'];
@@ -145,7 +146,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/wifi' && req.method === 'GET') return json(res, 200, await wifiStatus({ demo, rescan: url.searchParams.has('rescan') }));
       if (p === '/api/wifi/join' && req.method === 'POST') { const b = await post(); return b ? json(res, 200, await wifiJoin({ ssid: b.ssid, password: b.password, demo })) : json(res, 400, { ok: false, message: 'Bad request.' }); }
       if (p === '/api/setup' && req.method === 'GET') return json(res, 200, {
-        done: existsSync(SETUP_FILE) && !demo, departures: !!secret('RAIL_API_KEY'), map: !!(secret('NR_FEED_USER') && secret('NR_FEED_PASS')),
+        done: existsSync(SETUP_FILE) && !demo, wifiOnly: existsSync(WIFI_ONLY_FILE) || (demo && url.searchParams.has('wifionly')), departures: !!secret('RAIL_API_KEY'), map: !!(secret('NR_FEED_USER') && secret('NR_FEED_PASS')),
         claude: { address: ownAddress(), port: PORT, key: MCP_KEY || null },
         computers: access.list(), canRestore: canRestore(),
       });
@@ -159,7 +160,7 @@ const server = http.createServer(async (req, res) => {
         const r = store.update({ orientation: next[(next.indexOf(store.get().config.orientation) + 1) % 4] }, 'screen turned');
         return json(res, 200, { ok: !r.error, orientation: store.get().config.orientation });
       }
-      if (p === '/api/setup/done' && req.method === 'POST') { if (!demo) writeSafe(SETUP_FILE, JSON.stringify({ at: new Date().toISOString() })); return json(res, 200, { ok: true }); }
+      if (p === '/api/setup/done' && req.method === 'POST') { if (!demo) { writeSafe(SETUP_FILE, JSON.stringify({ at: new Date().toISOString() })); rmSync(WIFI_ONLY_FILE, { force: true }); } return json(res, 200, { ok: true }); }
       if (p === '/api/setup/rail' && req.method === 'POST') {
         const b = await post(); if (!b || typeof b.key !== 'string' || b.key.trim().length < 8) return json(res, 200, { ok: false, message: 'That does not look like a key. Check it and try again.' });
         const verdict = demo ? (b.key.includes('wrong') ? 'no' : 'yes') : await checkRailKey(b.key.trim());

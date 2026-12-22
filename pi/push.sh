@@ -5,4 +5,4 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 TARGET=${1:-pi@gridboard.local}
 npm test
-tar --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -czf - . | ssh "$TARGET" 'rm -rf ~/gridboard-src && mkdir ~/gridboard-src && tar -C ~/gridboard-src -xzf - && sudo ~/gridboard-src/pi/install.sh'
+COPYFILE_DISABLE=1 tar --exclude='.env*' --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -czf - . | ssh "$TARGET" 'rm -rf ~/gridboard-src && mkdir ~/gridboard-src && tar -C ~/gridboard-src -xzf - && sudo ~/gridboard-src/pi/install.sh'

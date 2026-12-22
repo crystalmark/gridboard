@@ -31,7 +31,7 @@ if [ -d /opt/gridboard-original ] && ! diff -rq -x node_modules /opt/gridboard /
   KEPT=/opt/gridboard-changed-$(date +%Y%m%d-%H%M%S); cp -a /opt/gridboard "$KEPT"
   KEPT_NOTE="NOTE: this display's program had been changed since it was last saved. That version is kept in $KEPT."
 fi
-tar -C "$SRC" --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -cf - . | tar -C /opt/gridboard -xf -
+tar -C "$SRC" --exclude='.env*' --exclude=node_modules --exclude=var --exclude=.git --exclude=.claude -cf - . | tar -C /opt/gridboard -xf -
 (cd /opt/gridboard && npm ci --omit=dev --no-audit --no-fund)
 chown -R "$RUN_AS": /var/lib/gridboard
 # The way back (pi/restore.sh): a copy of the program as installed is kept beside it. The running copy belongs to the

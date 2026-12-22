@@ -83,6 +83,8 @@ test('wifi list: escaped colons, duplicates, hidden networks', () => {
   assert.deepEqual(splitTerse('no:My\\:Net:70:WPA2'), ['no', 'My:Net', '70', 'WPA2']);
   const n = parseNetworks('no:Home:40:WPA2\nyes:Home:55:WPA2\nno::80:WPA2\nno:Cafe:90:\nno:Home:99:WPA2\n');
   assert.deepEqual(n.map((x) => [x.ssid, x.active, x.secure]), [['Home', true, true], ['Cafe', false, false]]);
+  const s = parseNetworks('no:Loud:90:WPA2\nno:Old:20:WPA2\n', new Map([['Old', 'uuid']]));
+  assert.deepEqual(s.map((x) => [x.ssid, x.saved]), [['Old', true], ['Loud', false]], 'a network joined before is marked, and comes first');
 });
 
 import { trainAt } from '../public/shared.js';

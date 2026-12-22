@@ -64,18 +64,27 @@ Holding a finger on the clock for three seconds opens setup again later (a diffe
 
 ## Before it is wrapped
 
-    sudo /opt/gridboard/pi/reset-for-gift.sh               # forget wifi, settings, custom views and rail logins
-    sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail   # the same, but keep the rail logins you typed in
-    sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail --keep-place   # and keep its station and place as its home
+    sudo /opt/gridboard/pi/reset-for-gift.sh               # for someone you trust with your rail logins
+    sudo /opt/gridboard/pi/reset-for-gift.sh --keep-keys   # the same, and keep your own computer allowed in
 
-    sudo /opt/gridboard/pi/reset-for-gift.sh --keep-rail --keep-place --keep-keys   # and keep your own computer allowed in
-
-It prints the display key for the card and switches the Pi off. Next time it is plugged in it opens on setup.
+Next time it is plugged in it asks for the wifi and nothing else, then starts. It keeps the rail logins and other
+feeds' keys, its station and place (they become its home), and the wifi networks it knows. It does not join a known
+network by itself any more: on the setup screen that network says "saved" and is joined with a tap, no password. The
+other settings and the custom views are cleared. It prints the display key for the card and switches the Pi off.
 
 It also closes the doors used while building it: every computer allowed to log in is forgotten (unless
 `--keep-keys`), password login over the network is switched off, and what was left from trying it out (programs set
 aside by a restore, the installer's copy, fetched timetables, shell history) is removed. Afterwards the only way in
 over the network is "Allow this computer", so try that once before running the reset.
+
+### Factory reset
+
+    sudo /opt/gridboard/pi/factory-reset.sh                # for someone who must not have your logins
+
+Everything goes: rail logins, every feed's key, all wifi networks, settings, home, custom views, changes to the
+program, computers allowed in, the login password, and the copy of the wifi password Raspberry Pi Imager left on the
+card. It makes a new display key and opens on the full setup. A memory card cannot be wiped for certain by the Pi
+itself, so also make a new rail key and change the Network Rail password.
 
 ## Left running for months
 
@@ -338,7 +347,7 @@ paid plan), postcodes.io, Wikipedia, and whichever map tiles you switch on (Open
 allow light personal use, not a public site).
 
 The program's default place is York. A display's own home (station, place, postcode, steam watch) is a small file
-on the device, `/etc/gridboard/home.json`, written by `pi/reset-for-gift.sh --keep-place`; "reset to defaults"
+on the device, `/etc/gridboard/home.json`, written by `pi/reset-for-gift.sh`; "reset to defaults"
 returns there.
 
 ## Not built yet

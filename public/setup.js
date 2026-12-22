@@ -1,10 +1,12 @@
-// Setup, on the display's own screen: wifi, then the two free rail logins, then "all set". It opens by itself until
+// Setup, on the display's own screen: wifi, then the two free rail logins, then "all set". A display given away with
+// its logins already in it (pi/reset-for-gift.sh) asks for the wifi and nothing else. It opens by itself until
 // it has been gone through once (as on the day the display is unwrapped), whenever there is no network, and when a
 // finger is held on the clock for three seconds. Every step can be skipped; what is skipped shows sample trains.
 // The kiosk has no keyboard, so this has its own.
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const demo = new URLSearchParams(location.search).has('wifidemo') ? 'demo=1' : '';
+const asked = new URLSearchParams(location.search);
+const demo = asked.has('wifidemo') ? `demo=1${asked.has('wifionly') ? '&wifionly=1' : ''}` : '';
 const api = (path, q = '') => `${path}?${[demo, q].filter(Boolean).join('&')}`;
 const getJson = async (path, q) => (await fetch(api(path, q), { cache: 'no-store' })).json();
 const postJson = async (path, body) => { try { return await (await fetch(api(path), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json(); } catch { return { ok: false, message: 'Something went wrong. Try again.' }; } };
@@ -14,6 +16,7 @@ let open = false, step = 'wifi', wifi = null, setup = null, busy = false, typing
 let offlineFor = 0, byItself = false; // how many checks in a row found no wifi; whether setup opened without being asked
 const show = (pane) => {
   for (const p of ['setup-list', 'setup-entry', 'setup-info', 'setup-done', 'setup-busy']) $(p).hidden = p !== pane;
+  $('steps').hidden = !!setup?.wifiOnly;
   const ok = { wifi: wifi?.connected, rail: setup?.departures, nr: setup?.map };
   $('steps').innerHTML = STEPS.map(([k, label]) => `<span class="${k === step ? 'on' : ''} ${ok[k] ? 'ok' : ''}">${label}</span>`).join('');
 };
@@ -30,11 +33,13 @@ async function check() {
   // screen up: it has to be gone for four checks running, about half a minute. And if setup did open by itself and
   // the wifi then comes back, it goes away again.
   if (open && byItself && wifi.connected && setup.done && step === 'wifi') return close();
-  if (!open && !setup.done && (wifi.supported || demo)) { open = true; byItself = false; $('setup').hidden = false; go(offline || demo ? 'wifi' : 'rail'); }
+  if (!open && !setup.done && (wifi.supported || demo)) { open = true; byItself = false; $('setup').hidden = false; go(offline || demo || setup.wifiOnly ? 'wifi' : 'rail'); }
   else if (!open && offlineFor >= 4) { open = true; byItself = true; $('setup').hidden = false; go('wifi'); }
   else if (open && step === 'wifi') drawWifi();
 }
 function close() { open = false; byItself = false; typed.clear(); $('setup').hidden = true; $('steps').style.visibility = ''; }
+// The wifi was all that was wanted: setup is finished, and the display starts.
+async function wifiWasAll() { busy = true; await postJson('api/setup/done', {}); working('Connected'); setTimeout(() => { busy = false; close(); if (!demo) location.reload(); }, 1500); }
 function go(to) { step = to; ({ wifi: drawWifi, rail: () => info('rail'), nr: () => info('nr'), done: drawDone })[to](); }
 
 // Wifi ---------------------------------------------------------------------------------------------------------------
@@ -43,7 +48,7 @@ function drawWifi() {
   $('wifi-skip').hidden = !wifi.connected;
   $('setup-lead').textContent = wifi.connected ? `Connected to ${wifi.ssid || 'the network'}. Tap another network to change, or carry on.` : 'Tap your home wifi network.';
   $('nets').innerHTML = wifi.networks.length
-    ? wifi.networks.map((n, i) => `<button data-i="${i}">${esc(n.ssid)}<small>${n.active ? 'connected · ' : ''}${n.signal > 66 ? 'strong' : n.signal > 33 ? 'fair' : 'weak'}${n.secure ? '' : ' · open'}</small></button>`).join('')
+    ? wifi.networks.map((n, i) => `<button data-i="${i}">${esc(n.ssid)}<small>${n.active ? 'connected · ' : n.saved ? 'saved · ' : ''}${n.signal > 66 ? 'strong' : n.signal > 33 ? 'fair' : 'weak'}${n.secure ? '' : ' · open'}</small></button>`).join('')
     : '<div class="none">Looking for wifi networks…</div>';
 }
 $('nets').addEventListener('click', (e) => {
@@ -52,15 +57,16 @@ $('nets').addEventListener('click', (e) => {
     busy = true; working(`Joining ${net.ssid}…`);
     const r = await postJson('api/wifi/join', { ssid: net.ssid, password });
     busy = false;
-    if (!r.ok) { if (net.secure) return ask(r.message, true, password); drawWifi(); $('setup-lead').textContent = r.message; return; }
+    if (!r.ok) { if (net.secure && (!net.saved || password || r.refused)) return ask(r.message, true, password); drawWifi(); $('setup-lead').textContent = r.message; return; }
     try { wifi = await getJson('api/wifi'); setup = await getJson('api/setup'); } catch { /* next check will catch up */ }
+    if (setup?.wifiOnly) return wifiWasAll();
     go(setup?.done ? 'done' : 'rail');
   };
   const ask = (msg, bad, was) => entry({ title: `Password for ${net.ssid}`, ok: 'Join', value: was, hint: msg || 'It is usually on a sticker on the back of the wifi box. Capital letters matter.', bad, back: drawWifi, done: join });
-  if (net.secure) ask(); else join(null);
+  if (net.secure && !net.saved) ask(); else join(null); // a saved network's password is kept on the display
 });
 $('rescan').addEventListener('click', async () => { $('nets').innerHTML = '<div class="none">Looking for wifi networks…</div>'; try { wifi = await getJson('api/wifi', 'rescan=1'); } catch { /* keep the old list */ } drawWifi(); });
-$('wifi-skip').addEventListener('click', () => (setup?.done ? close() : go('rail'))); // set up already: straight back to the display
+$('wifi-skip').addEventListener('click', () => (setup?.wifiOnly ? wifiWasAll() : setup?.done ? close() : go('rail'))); // set up already: straight back to the display
 
 // The two rail logins ----------------------------------------------------------------------------------------------------
 const INFO = {
