@@ -112,7 +112,7 @@ export function parseDanish(r) {
 export function britain(g) {
   if (!g?.totalMw || !g.dataAt) return { country: null, flows: [] };
   const at = Date.parse(g.dataAt), imports = g.mix.find((m) => m.key === 'imports')?.mw || 0;
-  const flows = g.interconnectors.map((i) => ({ from: codeOf(i.country), to: 'gb', mw: Math.round(i.mw), at, live: true })).filter((f) => f.from);
+  const flows = g.interconnectors.filter((i) => i.mw != null).map((i) => ({ from: codeOf(i.country), to: 'gb', mw: Math.round(i.mw), at, live: true })).filter((f) => f.from);
   const { mix, genMw } = mixOf(Object.fromEntries(g.mix.filter((m) => m.key !== 'imports').map((m) => [m.key, m.mw])));
   return { country: { at, mix, mixAt: at, genMw, demandMw: Math.round(g.totalMw - g.exportsMw), netMw: imports || -g.exportsMw }, flows };
 }

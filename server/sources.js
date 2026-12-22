@@ -53,13 +53,13 @@ export const LINKS = {
 
 // rows: [{ fuelType, generation }] for one moment. Returns the mix (MW per fuel), flows per country and the total.
 export function buildMix(rows, solarMw = 0, embeddedWindMw = 0) {
-  const by = Object.fromEntries(rows.map((r) => [r.fuelType, r.generation || 0]));
+  const by = Object.fromEntries(rows.map((r) => [r.fuelType, r.generation]));
   const countries = {};
   let net = 0;
   for (const [code, [name, country]] of Object.entries(LINKS)) {
-    const mw = by[code] || 0; net += mw;
-    (countries[country] ||= { country, mw: 0, links: [] }).mw += mw;
-    countries[country].links.push({ name, mw });
+    const mw = by[code] ?? null, c = (countries[country] ||= { country, mw: null, links: [] }); // null: not in the feed, which is not the same as 0
+    if (mw != null) { net += mw; c.mw = (c.mw ?? 0) + mw; }
+    c.links.push({ name, mw });
   }
   const mix = FUELS.map((f) => ({
     key: f.key, label: f.label,

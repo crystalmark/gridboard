@@ -70,13 +70,13 @@ export async function powerSnapshot() {
   const v = (k) => got[k].value, now = Date.now();
   const out = v('planned') ? plantOutput(v('planned'), v('instructed') || [], now) : [];
   const plants = PLANTS.map((p, i) => ({ i, name: p.name, lat: p.lat, lon: p.lon, fuel: p.fuel, cap: p.cap, mw: Math.round(out[i]?.mw || 0), cut: Math.round(out[i]?.cut || 0), reported: !!out[i]?.seen }));
-  const by = Object.fromEntries((v('fuel')?.rows || []).map((r) => [r.fuelType, r.generation || 0]));
+  const by = Object.fromEntries((v('fuel')?.rows || []).map((r) => [r.fuelType, r.generation]));
   const ci = new Map((v('regions') || []).map((r) => [r.id, r]));
   return {
     generatedAt: new Date().toISOString(), period,
     plants,
     curtailedMw: plants.reduce((s, p) => s + (p.fuel === 'wind' ? p.cut : 0), 0),
-    cables: Object.entries(CABLES).map(([code, at]) => ({ name: LINKS[code][0], country: LINKS[code][1], mw: Math.round(by[code] || 0), at })),
+    cables: Object.entries(CABLES).map(([code, at]) => ({ name: LINKS[code][0], country: LINKS[code][1], mw: by[code] == null ? null : Math.round(by[code]), at })),
     regions: REGIONS.map((r) => ({ id: r.id, name: r.name, operator: r.operator, ...(ci.get(r.id) || {}) })),
     skies: v('skies') || [],
     stale: Object.entries(got).filter(([, h]) => h.error).map(([k]) => k),

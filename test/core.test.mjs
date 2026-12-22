@@ -46,6 +46,8 @@ test('mix: gas is CCGT+OCGT, imports are net of exports, exports never show as n
   assert.equal(mw.gas, 9005); assert.equal(mw.solar, 3000); assert.equal(mw.imports, 1900);
   assert.equal(m.totalMw, 8000 + 9005 + 4000 + 3000 + 1900);
   assert.equal(m.interconnectors.find((c) => c.country === 'Ireland').mw, -600);
+  const gaps = buildMix([{ fuelType: 'INTEW', generation: 0 }, { fuelType: 'INTIRL', generation: -17 }]).interconnectors, of = (n) => gaps.find((c) => c.country === n);
+  assert.deepEqual(of('Ireland').links.map((l) => l.mw), [-17, 0, null], 'a cable missing from the feed is not a cable at 0'); assert.equal(of('Ireland').mw, -17); assert.equal(of('France').mw, null);
   const exporting = buildMix([{ fuelType: 'WIND', generation: 20000 }, { fuelType: 'INTFR', generation: -2000 }]);
   assert.equal(exporting.mix.find((x) => x.key === 'imports').mw, 0); assert.equal(exporting.exportsMw, 2000);
 });

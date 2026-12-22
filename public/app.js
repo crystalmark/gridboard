@@ -161,6 +161,9 @@ addEventListener('message', async (e) => {
 
 // Grid ---------------------------------------------------------------------------------------------------------------
 const gw = (mw) => (mw / 1000).toFixed(mw >= 9950 ? 0 : 1);
+// A flow along a cable or over a border: idle only at a true 0; null means the feed has no reading for it.
+const flowDir = (mw) => (mw == null ? 'none' : mw > 0 ? 'in' : mw < 0 ? 'out' : 'idle');
+const flowSize = (mw) => (Math.abs(mw) < 100 ? `${Math.abs(mw)} MW` : `${gw(Math.abs(mw))} GW`);
 const WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Part cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Fog', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 95: 'Thunder' };
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 // gridOn: whose grid the screen is on. Another country's comes in the same shape as Britain's, with a name.
@@ -228,8 +231,8 @@ function drawGrid(g) {
   carbonEst = !!n && n.actual == null && n.forecast == null && n.estimate != null;
   $('ci-reg').textContent = r ? r.forecast : '–'; chip('ci-reg-idx', r?.index); $('ci-reg-name').textContent = abroad ? (n ? 'Of generation' : '') : r?.name || 'Local'; $('ci-reg').hidden = abroad;
   $('links').innerHTML = g.interconnectors.map((c) => {
-    const mw = Math.round(c.mw), dir = mw > 20 ? 'in' : mw < -20 ? 'out' : 'idle';
-    return `<div class="link ${dir}" data-link="${esc(c.country)}"><span>${esc(c.country)}</span><b>${gw(Math.abs(mw))} GW</b><small>${dir === 'in' ? '← Import' : dir === 'out' ? '→ Export' : 'Idle'}</small></div>`;
+    const mw = c.mw == null ? null : Math.round(c.mw), dir = flowDir(mw);
+    return `<div class="link ${dir === 'none' ? 'idle' : dir}" data-link="${esc(c.country)}"><span>${esc(c.country)}</span><b>${mw == null ? '–' : flowSize(mw)}</b><small>${{ in: '← Import', out: '→ Export', idle: 'Idle', none: 'No data' }[dir]}</small></div>`;
   }).join('');
   drawHistory(g.history); if (abroad) showPage();
 }
@@ -838,9 +841,9 @@ $('mix').addEventListener('click', (e) => {
 });
 $('links').addEventListener('click', (e) => {
   const c = gridData?.interconnectors.find((x) => x.country === e.target.closest('[data-link]')?.dataset.link); if (!c) return;
-  const mw = Math.round(c.mw);
-  openSheet(`<h1>${esc(c.country)}</h1><p><span class="big">${gw(Math.abs(mw))}</span> GW ${mw > 20 ? 'import' : mw < -20 ? 'export' : '· idle'}</p>
-    ${(c.links || []).length ? `<div class="sheet-rows two">${c.links.map((l) => `<div><span>${esc(l.name)}</span><span>${gw(Math.abs(l.mw))} GW ${l.mw >= 0 ? 'in' : 'out'}</span></div>`).join('')}</div>` : c.at ? `<p class="dim">${c.live ? 'Live' : 'As at'} ${ukTime(c.at)} UK time</p>` : ''}`);
+  const mw = c.mw == null ? null : Math.round(c.mw), [size, unit] = mw == null ? ['–', ''] : flowSize(mw).split(' ');
+  openSheet(`<h1>${esc(c.country)}</h1><p><span class="big">${size}</span> ${unit} ${{ in: 'import', out: 'export', idle: '· idle', none: 'No data' }[flowDir(mw)]}</p>
+    ${(c.links || []).length ? `<div class="sheet-rows two">${c.links.map((l) => `<div><span>${esc(l.name)}</span><span>${{ none: 'No data', idle: 'idle' }[flowDir(l.mw)] || `${flowSize(l.mw)} ${flowDir(l.mw)}`}</span></div>`).join('')}</div>` : c.at ? `<p class="dim">${c.live ? 'Live' : 'As at'} ${ukTime(c.at)} UK time</p>` : ''}`);
 });
 $('history').addEventListener('click', (e) => {
   const h = gridData?.history; if (!h?.length) return;
@@ -1031,7 +1034,7 @@ function drawPower() {
   };
   c.lineCap = 'round';
   for (const cb of power.cables) {
-    const [la, lo, la2, lo2] = cb.at, dir = cb.mw > 20 ? 'in' : cb.mw < -20 ? 'out' : '';
+    const [la, lo, la2, lo2] = cb.at, dir = { in: 'in', out: 'out' }[flowDir(cb.mw)] || '';
     cb.colour = dir === 'in' ? css('--wind') : dir === 'out' ? CUT : css('--dim');
     c.strokeStyle = cb.colour; c.lineWidth = (2 + Math.min(6, Math.abs(cb.mw) / 250)) * u; c.setLineDash([9 * u, 8 * u]); c.globalAlpha = dir ? 0.9 : 0.5;
     c.beginPath(); c.moveTo(X(lo), Y(la)); c.lineTo(X(lo2), Y(la2)); c.stroke();
@@ -1055,7 +1058,7 @@ function drawPower() {
     if (pickedPlant === p.i) { c.strokeStyle = css('--text'); c.lineWidth = 2 * u; c.beginPath(); c.arc(x, y, s * 1.4 + 6 * u, 0, 7); c.stroke(); }
   }
   // Names: the cables, then the largest stations for which there is room.
-  for (const cb of power.cables) { const x = X(cb.at[3]), y = Y(cb.at[2]); say(cb.name, Math.abs(cb.mw) > 20 ? `${pw(Math.abs(cb.mw))} ${cb.mw > 0 ? 'in' : 'out'}` : 'idle', x > w / 2 ? x + 4 * u : x - 80 * u, y - 16 * u, cb.colour); }
+  for (const cb of power.cables) { const x = X(cb.at[3]), y = Y(cb.at[2]); say(cb.name, { none: 'No data', idle: 'idle' }[flowDir(cb.mw)] || `${pw(Math.abs(cb.mw))} ${flowDir(cb.mw)}`, x > w / 2 ? x + 4 * u : x - 80 * u, y - 16 * u, cb.colour); }
   let named = 0; const focus = power.plants.find((p) => p.i === pickedPlant && shown === 'power');
   if (focus) say(focus.name, pw(focus.mw), X(focus.lon) + size(focus.mw) + 10 * u, Y(focus.lat) - 9 * u);
   for (const p of power.plants.filter(pShown).sort((a, b) => b.mw - a.mw)) {
@@ -1113,7 +1116,7 @@ function openRegion(r) {
   openSheet(`<h1>${esc(r.name)}<small>${esc(r.operator || '')}</small></h1>${r.intensity == null ? '<p class="dim">Carbon intensity unavailable</p>' : `<p><span class="big">${r.intensity}</span> gCO₂/kWh · <b style="color:${CI_COLOUR[r.index] || 'inherit'}">${esc(cap1(r.index))}</b></p>
     <div class="sheet-rows two">${r.mix.slice(0, 8).map((m) => `<div><span>${esc(cap1(m.fuel))}</span><span>${m.perc.toFixed(0)}%</span></div>`).join('')}</div>`}`);
 }
-const openCable = (cb) => openSheet(`<h1>${esc(cb.name)}<small>${esc(cb.country)}</small></h1><p><span class="big">${pw(Math.abs(cb.mw)).split(' ')[0]}</span> ${pw(Math.abs(cb.mw)).split(' ')[1]} ${cb.mw > 20 ? 'import' : cb.mw < -20 ? 'export' : '· idle'}</p>`);
+const openCable = (cb) => { const [size, unit] = cb.mw == null ? ['–', ''] : pw(Math.abs(cb.mw)).split(' '); openSheet(`<h1>${esc(cb.name)}<small>${esc(cb.country)}</small></h1><p><span class="big">${size}</span> ${unit} ${{ in: 'import', out: 'export', idle: '· idle', none: 'No data' }[flowDir(cb.mw)]}</p>`); };
 $('pmap').addEventListener('click', (e) => {
   const m = where.pmap; if (!m || !power || Date.now() - lastDrag < 400) return;
   const box = e.currentTarget.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top, reach = Math.max(20, box.height / 26);
