@@ -545,3 +545,12 @@ test('globe: a tap finds the place that was drawn there, and night falls on the 
   assert.ok(Math.abs(noon.lat + 23.4) < 0.2 && Math.abs(noon.lon) < 1.5, 'midwinter noon at Greenwich'); assert.ok(Math.abs(june.lat - 23.4) < 0.2 && Math.abs(june.lon) > 178, 'midsummer midnight');
   const [w] = prepWorld([{ id: 'x', name: 'X', rings: [[0, 0, 0, 10, 10, 10, 10, 0]] }]); assert.ok(w.rings[0].reach > 0.1 && w.rings[0].reach < 0.2);
 });
+test('departure board: long station names are shortened, never cut off', async () => {
+  const { boardName } = await import('../public/shared.js');
+  const { readFileSync } = await import('node:fs');
+  for (const [name, want] of [['Leeds', 'Leeds'], ['London Kings Cross', 'London Kings X'], ['Manchester Piccadilly', 'Manchester Picc'], ['Sheffield via Pontefract Baghill', 'Sheffield'],
+    ['Bradford Forster Square', "B'ford Forster Sq"], ['Birmingham New Street', 'Birmingham New St'], ['Leeds via York', 'Leeds via York'], ['', '']]) assert.equal(boardName(name, 17), want);
+  assert.notEqual(boardName('Wakefield Westgate', 17), boardName('Wakefield Kirkgate', 17));
+  const all = JSON.parse(readFileSync(new URL('../server/data/stations-geo.json', import.meta.url)));
+  for (const s of Array.isArray(all) ? all : Object.values(all)[0]) { const b = boardName(s[1], 17); assert.ok(b && b.length <= 17, `${s[1]}: ${b}`); }
+});

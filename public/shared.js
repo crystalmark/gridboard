@@ -199,3 +199,40 @@ export function trainAt(calls, now, dwellMs = 30_000) {
   const speedMph = Math.min(125, (km / ((b.t - depart) / 3600e3)) * (through ? 1 : 6 * f * (1 - f)) * 0.621);
   return { state: 'moving', next: i, prev: i - 1, frac: ease, etaMs: b.t - now, lat: a.lat + (b.lat - a.lat) * ease, lon: a.lon + (b.lon - a.lon) * ease, speedMph: Math.round(speedMph), bearing };
 }
+
+// A station name for the split-flap board, which has a fixed number of tiles: shortened a step at a time, the way
+// station boards do it, and only as far as it needs to be. What tells two stations apart is usually the last word
+// (Wakefield Westgate, Wakefield Kirkgate), so the first word gives way before that one does.
+const BOARD_NAMES = {
+  'Bradford Forster Square': "B'ford Forster Sq", 'Bristol Temple Meads': "B'stol Temple Mds", 'Burley-in-Wharfedale': "Burley-in-W'dale",
+  'Horton-in-Ribblesdale': "Horton-in-R'dale", 'London Liverpool Street': 'Liverpool Street', 'London Blackfriars': 'Blackfriars',
+  'London Fenchurch Street': 'Fenchurch Street', 'London Waterloo East': 'Waterloo East', 'Manchester Oxford Road': "M'chester Oxf Rd",
+  'Milton Keynes Central': 'Milton Keynes', 'Bolton-Upon-Dearne': 'Bolton-on-Dearne', 'Walton-on-the-Naze': 'Walton-on-Naze',
+  'Harrow-on-the-Hill': 'Harrow-on-Hill', 'St Annes-on-the-Sea': 'St Annes-on-Sea', 'Chapel-en-le-Frith': 'Chapel-le-Frith',
+  'Birchington-on-Sea': 'Birchington', 'Welwyn Garden City': 'Welwyn Gdn City', 'Letchworth Garden City': 'Letchworth GC',
+  'Southampton Airport Parkway': "S'hampton Airport", 'Oxenholme Lake District': 'Oxenholme', 'Penrith North Lakes': 'Penrith',
+  'Stratford-upon-Avon Parkway': 'Stratford-on-A Pk', 'Worcester Foregate Street': 'Worc. Foregate St', 'Birkenhead Hamilton Square': 'Hamilton Square',
+  'Manchester Victoria': 'Manchester Vic', 'Stansted Mountfitchet': 'Stansted Mountf.', 'Lichfield Trent Valley': 'Lichfield Trent V', 'Lichfield Trent Valley High Level': 'Lichfield Trent V',
+  'Ashchurch for Tewkesbury': 'Ashchurch', 'Glenrothes with Thornton': 'Glenrothes', 'Greenhithe for Bluewater': 'Greenhithe', 'Sankey for Penketh': 'Sankey', 'Kirkby in Ashfield': 'Kirkby-in-Ashf.',
+  'Dunfermline Queen Margaret': 'Dunfermline QM', 'Portsmouth & Southsea': "Portsmouth&S'sea", 'Portsmouth Harbour': 'Portsmouth Hbr', 'Prestwick Intl Airport': 'Prestwick Airport', 'Windsor & Eton Riverside': 'Windsor Riverside',
+  'Burnley Manchester Road': "Burnley M'chester", 'Smethwick Galton Bridge': 'Galton Bridge', 'Smethwick Galton Bridge High Level': 'Galton Bridge HL', 'Ascott-under-Wychwood': 'Ascott-u-Wychwd', 'Blackpool Pleasure Beach': 'Blackpool Pl Bch',
+};
+const SHORTER = [
+  [/ \([^()]*\)$/, ''], [/ (Loop Line|LL|Station)$/, ''], [/-upon-/, '-on-'],
+  [/\b(Kings|Charing) Cross$/, '$1 X'], [/ Pancras International$/, ' Pancras'], [/ International$/, ' Intl'], [/ Piccadilly$/, ' Picc'],
+  [/ Street\b/, ' St'], [/ Road\b/, ' Rd'], [/ Square$/, ' Sq'], [/ Junction\b/, ' Jn'], [/ Interchange$/, ' Int'], [/ Parkway$/, ' Pkwy'],
+  [/ Terminals? /, ' T'], [/ North Western$/, ' NW'], [/ Low Level$/, ' LL'], [/ High Level$/, ' HL'], [/ Central$/, ' Ctl'], [/ (and|&) /g, '&'],
+  [/^Birmingham\b/, "B'ham"], [/^Manchester\b/, "M'chester"], [/^Liverpool\b/, "L'pool"],
+];
+export function boardName(name, width) {
+  let t = String(name || '').trim().replace(/ via .*$/i, (via) => (String(name).trim().length > width ? '' : via));
+  if (t.length <= width) return t;
+  t = BOARD_NAMES[t] || t;
+  for (const [from, to] of SHORTER) { if (t.length <= width) return t; t = t.replace(from, to); }
+  if (t.length <= width) return t;
+  if (t.includes('&')) return boardName(t.slice(0, t.lastIndexOf('&')), width); // two places in one name: the first
+  const words = t.split(' '), room = width - (t.length - words[0].length) - 1;
+  if (words.length > 1 && room >= 3) return `${words[0].slice(0, room).replace(/[aeiou]+$/, '')}. ${words.slice(1).join(' ')}`;
+  while (t.length > width && t.includes(' ')) t = t.slice(0, t.lastIndexOf(' ')); // whole words off the end
+  return t.slice(0, width);
+}

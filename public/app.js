@@ -1,6 +1,6 @@
 // The display. Polls the Pi for settings every 10 s and redraws when they change; draws the grid and trains views
 // from /api/*; keeps the last good data on screen when the network drops.
-import { brightnessAt, VIEW_MAY_READ, MAP_LAYERS, VIEWS, MENU, VIEW_NAMES, THEMES, resolveView, trainAt } from './shared.js';
+import { brightnessAt, VIEW_MAY_READ, MAP_LAYERS, VIEWS, MENU, VIEW_NAMES, THEMES, resolveView, trainAt, boardName } from './shared.js';
 import { prepWorld, drawGlobe, turner, placeAt, direction } from './globe.js';
 
 const $ = (id) => document.getElementById(id);
@@ -306,7 +306,7 @@ async function loadTrains() {
   if (tv.classList.contains('many') !== many) { tv.classList.toggle('many', many); drawMap(); } // the map may have changed height
   rows.style.setProperty('--n', Math.max(1, b.services.length)); rows.style.setProperty('--flap', `${Math.min(1.36, 8.2 / b.services.length).toFixed(2)}rem`); // more rows, smaller tiles
   rows.innerHTML = b.services.length
-    ? b.services.map((s, i) => `<div class="flap" data-row="${i}">${flap(`t${i}`, s.due, 5)}${flap(`d${i}`, s.destination, 17)}${flap(`p${i}`, s.platform || '', 3)}${flap(`e${i}`, s.status === 'ontime' ? ' ON TIME' : s.status === 'cancelled' ? 'CANCELLED' : s.expected.padStart(9), 9, s.status)}</div>`).join('')
+    ? b.services.map((s, i) => `<div class="flap" data-row="${i}">${flap(`t${i}`, s.due, 5)}${flap(`d${i}`, boardName(s.destination, 17), 17)}${flap(`p${i}`, s.platform || '', 3)}${flap(`e${i}`, s.status === 'ontime' ? ' ON TIME' : s.status === 'cancelled' ? 'CANCELLED' : s.expected.padStart(9), 9, s.status)}</div>`).join('')
     : `<div class="empty">${b.error ? 'Train times are not available at the moment' : 'No trains are due in the next two hours'}</div>`;
   const first = b.services.find((s) => s.status !== 'cancelled');
   const line = [first?.calls?.length ? `<b>The ${esc(first.due)} to ${esc(first.destination)}</b> calls at ${first.calls.map((c) => esc(c.name) + (c.time ? ` (${esc(c.time)})` : '')).join(', ')}.${first.coaches ? ` ${first.coaches} coaches.` : ''}` : '', ...(b.messages || []).map(esc)].filter(Boolean).join(' &nbsp; • &nbsp; ');
