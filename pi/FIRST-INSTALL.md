@@ -30,7 +30,7 @@ Fixed that day, all in the installer or the display now:
 - [x] `vcgencmd get_throttled` says `throttled=0x0`: the power supply is keeping up.
 - [x] First boot reaches the desktop **by itself** (auto-login). If it stops at a login screen:
       `sudo raspi-config` → System → Boot / Auto Login → Desktop Autologin.
-- [ ] The desktop is on the touch display and touch moves the pointer.
+- [x] The desktop is on the touch display and touch moves the pointer.
 
 ## 3. Install
 
@@ -81,11 +81,11 @@ If it stops early, send me the last 30 lines.
 - [ ] If you see a cancelled train on nationalrail.co.uk, check it says CANCELLED here. **(never seen live)**
 - [ ] Long names are whole on the board: "LONDON KINGS X", "MANCHESTER PICC", "B'FORD FORSTER SQ".
 - [x] Train dots appear on the map within about two minutes of the Network Rail login.
-- [ ] **(untested) Buttons that change things work**: tap ◐ and the theme changes. If a sheet says "Not changed",
+- [x] **Buttons that change things work**: tap ◐ and the theme changes. If a sheet says "Not changed",
       tell me: that is the check that a tap came from the display's own screen, and it needs adjusting for the
       Pi's browser. Nothing else in section 5 or 6 will work until it does.
 - [ ] ⚙ opens Settings. Show → Grid holds that screen; Take turns starts the rotation again.
-- [ ] **(untested)** Turn ↻: the picture turns **and touch still lands where you tap**. Try all four turns.
+- [x] Turn ↻: the picture turns **and touch still lands where you tap**. Try all four turns.
 - [ ] Text → Large: labels grow, the departure board stays whole. Try it in portrait too.
 - [ ] Power, Generators: tap a generator, then "Show all Britain". The details close and the whole country is back.
 - [ ] Tap a station on the train map, tap a departure, confirm Follow. "Stop following" returns to what was showing.

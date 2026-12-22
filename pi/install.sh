@@ -90,9 +90,10 @@ raspi-config nonint do_squeekboard S3 || true
 [ "$(hostname)" = gridboard ] || raspi-config nonint do_hostname gridboard || true
 # Announce that name over IPv4 only. As wifi comes up the IPv6 address changes, the name is announced twice, and the
 # Pi can take its own first announcement for another device and call itself gridboard-2 (seen on a mesh network).
+# The IPv6 address is still given in answer: a Mac asks for it too, and waits five seconds each time if nobody replies.
 AVAHI=/etc/avahi/avahi-daemon.conf
 if [ -f "$AVAHI" ]; then
-  sed -i -E 's/^#?use-ipv6=.*/use-ipv6=no/; s/^#?publish-aaaa-on-ipv4=.*/publish-aaaa-on-ipv4=no/' "$AVAHI"
+  sed -i -E 's/^#?use-ipv6=.*/use-ipv6=no/; s/^#?publish-aaaa-on-ipv4=.*/publish-aaaa-on-ipv4=yes/' "$AVAHI"
   systemctl restart avahi-daemon || true
 fi
 install -m 755 "$SRC/pi/kiosk.sh" /opt/gridboard/pi/kiosk.sh

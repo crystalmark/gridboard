@@ -319,7 +319,7 @@ h2, #status { font-size:calc(1rem * var(--s)); } #weather { font-size:calc(1.1re
 .tile h2 { font-size:calc(1rem * var(--s)); } .tile small { font-size:calc(.95rem * var(--s)); }
 .legend { font-size:min(calc(.95rem * var(--s)), 1.05rem); } /* shares its line with the Map button */
 .s-key, #f-miles { font-size:calc(.95rem * var(--s)); } .axis { font-size:calc(.9rem * var(--s)); }
-.chip, .seg small { font-size:calc(.95rem * var(--s)); } .g-src h2 { font-size:calc(1.1rem * var(--s)); } .g-src h2 span { font-size:calc(.95rem * var(--s)); }
+.chip, .seg small { font-size:calc(.95rem * var(--s)); } .seg small { height:calc(1.25rem * var(--s)); } .g-src h2 { font-size:calc(1.1rem * var(--s)); } .g-src h2 span { font-size:calc(.95rem * var(--s)); }
 .board-head em, .f-sample { font-size:calc(1rem * var(--s)); }
 .map-btn, .map-tools button, .p-key button { font-size:calc(1rem * var(--s)); min-height:3rem; }
 #sheet-body p { font-size:calc(1.2rem * var(--s)); } #sheet-body p.dim { font-size:calc(1rem * var(--s)); }
@@ -385,3 +385,5 @@ h2, #status { font-size:calc(1rem * var(--s)); } #weather { font-size:calc(1.1re
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration:.45s; } /* one map fading into the next */
 @media (orientation: portrait) { #view-world { grid-template-columns:1fr; grid-template-rows:1fr auto; } .c-bottom { grid-template-columns:1fr; grid-template-rows:1fr 21rem; } #subtabs .trail { flex:1.5; } }
 #hz-zone { font-size:calc(.95rem * var(--s)); font-weight:400; margin-left:.4rem; } #history-names .none { left:50%; top:50%; color:var(--dim); font-weight:400; }
+/* Upright, the line under the generation mix may take two lines: it names the blocks too narrow for a label. */
+@media (orientation:portrait) { #view-grid #g-note { white-space:normal; } }

@@ -60,10 +60,14 @@ const text = (t) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 
 // A photograph of the screen, taken on the Pi itself (grim, under Wayland). Null anywhere that can't do it.
-const screenshot = () => new Promise((resolve) => {
+// PNG, because the grim in Raspberry Pi OS (Trixie) is built without JPEG. A picture too big to hand to Claude (it takes
+// about 1 MB, and text encoding adds a third) is taken again at a smaller scale: a satellite map does not squeeze well.
+const PHOTO_MAX = 700_000;
+const screenshot = async () => { for (const scale of ['1', '0.7', '0.45']) { const out = await grim(scale); if (!out || out.length <= PHOTO_MAX) return out; } return null; };
+const grim = (scale) => new Promise((resolve) => {
   if (process.platform !== 'linux') return resolve(null);
   const env = { ...process.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY || 'wayland-0' };
-  execFile('grim', ['-t', 'jpeg', '-q', '70', '-'], { env, encoding: 'buffer', maxBuffer: 8e6, timeout: 8000 }, (err, out) => resolve(err || !out?.length ? null : out));
+  execFile('grim', ['-s', scale, '-'], { env, encoding: 'buffer', maxBuffer: 8e6, timeout: 8000 }, (err, out) => resolve(err || !out?.length ? null : out));
 });
 
 export function createMcp({ store, device, access }) {
@@ -238,7 +242,7 @@ export function createMcp({ store, device, access }) {
       }
     } catch (e) { lines.push(`(Live figures unavailable: ${e.message})`); }
     const shot = await screenshot();
-    return { content: [...(shot ? [{ type: 'image', data: shot.toString('base64'), mimeType: 'image/jpeg' }] : []), { type: 'text', text: lines.join('\n') + (shot ? '' : '\n(No photograph: this machine cannot capture its screen.)') }] };
+    return { content: [...(shot ? [{ type: 'image', data: shot.toString('base64'), mimeType: 'image/png' }] : []), { type: 'text', text: lines.join('\n') + (shot ? '' : '\n(No photograph: this machine cannot capture its screen.)') }] };
   }, { readOnlyHint: true });
 
   // Custom views ---------------------------------------------------------------------------------------------------

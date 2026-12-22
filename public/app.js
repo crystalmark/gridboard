@@ -184,6 +184,26 @@ async function loadAbroad() {
   const code = country; let g; try { g = await track('europe', getJson(`api/europe/grid?country=${code}`)); } catch { return; }
   gridHad.set(code, g); if (gridOn === code) drawGrid(g);
 }
+// The generation mix as one bar. A block carries its name and share if they fit inside it, or its share with the name
+// below if that fits under it; a block too narrow for either stays plain, and is returned for the line underneath
+// ("Also Imports 4%, Hydro 3%"). Measured, not guessed from the share: the screen may be portrait, or the text large.
+const mixPen = document.createElement('canvas').getContext('2d');
+function mixBar(el, mix) {
+  const name = (m) => m.label.replace('Pumped storage', 'Pumped').split(',')[0], pc = (m) => `${m.pct < 0.5 ? '<1' : Math.round(m.pct)}%`;
+  el.innerHTML = mix.map((m) => `<div class="seg mid" data-fuel="${esc(m.key)}" style="flex:${m.share} 1 0"><i style="background:var(--${m.key}, var(--text))"></i><small></small></div>`).join('');
+  const segs = [...el.children]; if (!segs.length) return '';
+  const wide = (node, text) => { mixPen.font = getComputedStyle(node).font; return mixPen.measureText(text).width; };
+  const [i0, s0] = segs[0].children; segs[0].classList.remove('mid'); // "mid" has no padding, so a sliver stays a sliver
+  const pad = 2 * parseFloat(getComputedStyle(i0).paddingLeft) || 0; segs[0].classList.add('mid');
+  const all = el.clientWidth || innerWidth - 60, sum = mix.reduce((n, m) => n + m.share, 0), left = [];
+  mix.forEach((m, n) => {
+    const w = segs[n].clientWidth || (all * m.share) / sum, [i, small] = segs[n].children, both = `${name(m)} ${pc(m)}`;
+    if (wide(i0, both) + pad <= w) { segs[n].classList.remove('mid'); i.textContent = both; }
+    else if (wide(i0, pc(m)) + 4 <= w && wide(s0, name(m)) <= w) { i.textContent = pc(m); small.textContent = name(m); }
+    else left.push(both);
+  });
+  return left.join(', ');
+}
 function drawGrid(g) {
   gridData = g; const abroad = !!g.name;
   $('g-freq').hidden = config.panels.frequency === false || (abroad && !g.zone); // no figure is published for Ireland's
@@ -199,11 +219,7 @@ function drawGrid(g) {
   $('g-ws-sub').textContent = abroad ? g.mix.filter((m) => !['wind', 'solar', 'imports'].includes(m.key)).slice(0, 2).map((m) => `${m.label} ${m.pct.toFixed(0)}%`).join(' · ') : g.totalMw ? `Gas ${pct('gas')}% · Nuclear ${pct('nuclear')}%` : '';
   $('g-at').textContent = abroad ? (g.dataAt ? `As at ${ukTime(g.dataAt)} UK time` : '') : g.dataAt ? `Elexon ${clockFmt.format(new Date(g.dataAt))} · 5 min` : '';
   // One bar, a block for each source, largest first: named where there is room, tapped for its detail.
-  $('mix').innerHTML = g.mix.filter((m) => m.mw > 0).sort((a, b) => b.mw - a.mw).map((m) => {
-    const wide = m.pct >= 9, mid = m.pct >= 3.5;
-    return `<div class="seg${wide ? '' : ' mid'}" data-fuel="${esc(m.key)}" style="flex:${m.mw} 1 0"><i style="background:var(--${m.key}, var(--text))">${wide ? `${esc(m.label.replace('Pumped storage', 'Pumped').replace(', waste', ''))} ${m.pct.toFixed(0)}%` : mid ? `${m.pct.toFixed(0)}%` : ''}</i><small>${!wide && mid ? esc(m.label.replace('Pumped storage', 'Pumped').replace(', waste', '')) : ''}</small></div>`;
-  }).join('');
-  const slim = g.mix.filter((m) => m.mw > 0 && m.pct < 3.5).sort((a, b) => b.mw - a.mw).map((m) => `${m.label.replace('Pumped storage', 'Pumped').replace(', waste', '')} ${m.pct < 0.5 ? '<1' : m.pct.toFixed(0)}%`).join(', ');
+  const slim = mixBar($('mix'), g.mix.filter((m) => m.mw > 0).sort((a, b) => b.mw - a.mw).map((m) => ({ ...m, share: m.mw })));
   $('g-note').textContent = abroad ? (slim ? `Also ${slim}` : g.totalMw ? '' : g.loading ? 'Loading' : g.waiting ? '' : 'No data') : g.totalMw ? [slim ? `Also ${slim}` : '', `${g1(imp)} GW import`, exp > 20 ? `${g1(exp)} GW export` : '', g.embeddedWindMw ? `wind incl. ${g1(g.embeddedWindMw)} GW embedded (NESO est.)` : ''].filter(Boolean).join(' · ') : '';
   if (!abroad && config.panels.producers !== false) getJson('api/power').then((p) => { power = p; drawProducers(); }, () => {});
   const chip = (id, idx) => { $(id).textContent = idx || ''; $(id).className = 'chip ' + String(idx || '').replace(/\s/g, ''); };
@@ -230,7 +246,7 @@ function drawHistory(h) {
   }
   svg.innerHTML = out;
   // Named where the band is thick enough to hold the word, at the point along the day where it is thickest.
-  const names = Object.fromEntries((gridData?.mix || []).map((m) => [m.key, m.label.replace('Pumped storage', 'Pumped')]));
+  const names = Object.fromEntries((gridData?.mix || []).map((m) => [m.key, m.label.replace('Pumped storage', 'Pumped').split(',')[0]]));
   let marks = '';
   for (const k of FUEL_ORDER) {
     let best = -1, thick = 0;
@@ -1154,8 +1170,7 @@ function drawCountrySide(early) {
   const top = c.mix[0]; $('c-top').textContent = top ? `${top.label} ${Math.round(top.pct)}%` : '';
   $('c-dir').textContent = c.netMw == null ? '' : Math.abs(c.netMw) < 10 ? 'Balanced' : c.netMw > 0 ? '▼ Importing' : '▲ Exporting'; $('c-net').style.color = c.netMw == null ? '' : inOutColour(c.netMw);
   $('c-mixcard').hidden = !c.mix.length; $('c-mixat').textContent = c.mixAt ? `${c.mixAt === c.at && c.live ? 'Live' : 'As at'} ${ukTime(c.mixAt)}` : '';
-  $('c-mix').innerHTML = c.mix.map((m) => { const wide = m.pct >= 10, mid = m.pct >= 4; return `<div class="seg${wide ? '' : ' mid'}" style="flex:${m.pct} 1 0"><i style="background:var(--${m.key})">${wide ? `${esc(m.label)} ${Math.round(m.pct)}%` : mid ? `${Math.round(m.pct)}%` : ''}</i><small>${!wide && mid ? esc(m.label.split(',')[0]) : ''}</small></div>`; }).join('');
-  const slim = c.mix.filter((m) => m.pct < 4).map((m) => `${m.label} ${m.pct < 0.5 ? '<1' : Math.round(m.pct)}%`).join(', '); $('c-note').textContent = slim ? `Also ${slim}` : '';
+  const slim = mixBar($('c-mix'), c.mix.map((m) => ({ ...m, share: m.pct }))); $('c-note').textContent = slim ? `Also ${slim}` : '';
   const flows = europe.flows.filter((f) => f.from === c.code || f.to === c.code).map((f) => ({ other: f.from === c.code ? f.to : f.from, net: f.to === c.code ? f.mw : -f.mw, live: f.live }));
   $('c-borders').innerHTML = flows.length ? flows.slice(0, 9).map((f) => `<button data-c="${f.other}"><span>${esc(euName(f.other))}</span><b style="color:${inOutColour(f.net)}">${Math.abs(f.net) < 10 ? 'idle' : inOut(f.net)}</b></button>`).join('') : `<p class="dim">${europe.loading ? 'Loading' : 'No figures'}</p>`;
 }
@@ -1396,5 +1411,5 @@ setInterval(loadTrains, 30_000);
 setInterval(loadRail, 20_000);
 setInterval(loadFollow, 20_000);
 setInterval(drawFollow, 1000);
-addEventListener('resize', () => { drawMap(); drawPower(); drawEurope(); drawEurope('cmap'); });
+addEventListener('resize', () => { if (gridData && isGrid(shown)) drawGrid(gridData); if (shown === 'country') drawCountrySide(); drawMap(); drawPower(); drawEurope(); drawEurope('cmap'); });
 tick(); pollConfig();
