@@ -15,7 +15,7 @@ import { handleMcp } from './mcp.js';
 import { extensionFile } from './zip.js';
 import { openAccess } from './access.js';
 import { wifiStatus, wifiJoin } from './wifi.js';
-import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nationalSnapshot, onVstp, vstpStatus, useSchedules } from './national.js';
+import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nationalSnapshot, onVstp, vstpStatus, useSchedules, keepReports, restoreReports } from './national.js';
 import { followSnapshot } from './follow.js';
 import { plannedJourney } from './board.js';
 import { keepScreenTurned, turnNow, keepBrightness, dimNow, canDim } from './screen.js';
@@ -47,6 +47,9 @@ onVstp((m) => { if (!vstpKept) { vstpKept = true; try { writeFileSync(path.join(
 startNational(DATA);
 startSchedule(DATA);
 useSchedules(findSchedule);
+restoreReports(DATA);
+// Told to stop (an update, a restart): keep what the trains have reported, for the next start.
+process.on('SIGTERM', () => { try { keepReports(DATA); } catch (e) { console.error('reports not kept:', e.message); } process.exit(0); });
 startEurope();
 const EUROPE_LAND = readFileSync(path.join(ROOT, 'server', 'data', 'europe.json')), WORLD_LAND = readFileSync(path.join(ROOT, 'server', 'data', 'world.json'));
 keepScreenTurned(() => store.get().config.orientation);

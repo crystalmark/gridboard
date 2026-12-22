@@ -576,3 +576,23 @@ test('departure board: long station names are shortened, never cut off', async (
   const all = JSON.parse(readFileSync(new URL('../server/data/stations-geo.json', import.meta.url)));
   for (const s of Array.isArray(all) ? all : Object.values(all)[0]) { const b = boardName(s[1], 17); assert.ok(b && b.length <= 17, `${s[1]}: ${b}`); }
 });
+
+test('what the trains have reported survives a restart', async () => {
+  const { packReports, unpackReports, GEO, dayStart } = await import('../server/national.js');
+  const now = Date.UTC(2026, 11, 22, 19, 30), day = Date.UTC(2026, 11, 22), [a, b] = GEO;
+  const route = [a, b].map((g, i) => ({ name: g[1], lat: g[2], lon: g[3], stop: true, t: now + i * 600e3 })), plan = { uid: 'C1', headcode: '2H27', route };
+  assert.equal(dayStart(now + 137), day); assert.equal(dayStart(now + 60411), day); // the same midnight at every moment of the day
+  const fresh = (match) => ({ trains: new Map(), cancelled: new Set(), seen: new Set(), slots: new Map(), yesterday: new Map(), day: 0, match });
+  const before = { ...fresh(), day, uids: new Map([['x', 'C1']]), cancelled: new Set(['z']), slots: new Map([[3, { passenger: 5, freight: 1 }]]) };
+  before.trains.set('x', { lat: a[2], lon: a[3], late: 4, seenAt: now, headcode: '2H27', uid: 'C1', place: a[1], plan, anchor: { i: 0, t: now, from: now } });
+  before.trains.set('y', { lat: b[2], lon: b[3], late: 0, seenAt: now, headcode: '1A01', uid: null, place: b[1] });
+  const saved = JSON.parse(JSON.stringify(packReports(before, now))); assert.ok(!JSON.stringify(saved).includes('route'));
+  const after = fresh((q) => (q.uid === 'C1' && q.tiploc === a[0] ? plan : null)); assert.equal(unpackReports(after, saved, now + 20e3), true);
+  assert.deepEqual(after.trains.get('x'), before.trains.get('x')); assert.deepEqual(after.trains.get('y'), before.trains.get('y'));
+  assert.equal(after.uids.get('x'), 'C1'); assert.ok(after.cancelled.has('z')); assert.equal(after.slots.get(3).passenger, 5);
+  // Its timetable gone: the train is kept at its last report, without a place along a timetable.
+  const lost = fresh(() => null); unpackReports(lost, saved, now); assert.equal(lost.trains.get('x').anchor, undefined);
+  // Off for an hour: the day's counts, but not the trains. Another day: nothing.
+  const later = fresh(() => plan); unpackReports(later, saved, now + 3600e3); assert.equal(later.trains.size, 0); assert.ok(later.cancelled.has('z'));
+  assert.equal(unpackReports(fresh(), saved, now + 86400e3), false);
+});

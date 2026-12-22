@@ -29,7 +29,8 @@ const nearestHub = (lat, lon) => HUBS.reduce((best, h) => { const d = km(lat, lo
 const code = (t) => (t.cancelled ? 4 : t.special ? 5 : t.freight ? 3 : t.late >= 15 ? 2 : t.late >= 5 ? 1 : 0);
 const SLOT = 10 * 60e3, r5 = (v) => Math.round(v * 1e5) / 1e5;
 export const AHEAD_MS = 40_000;
-const dayStart = (now = Date.now()) => { const d = new Date(new Date(now).toLocaleString('en-US', { timeZone: 'Europe/London' })); return now - (d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()) * 1000; };
+// Midnight, to the millisecond: the day's counts are cleared whenever this changes.
+export const dayStart = (now = Date.now()) => { const d = new Date(new Date(now).toLocaleString('en-US', { timeZone: 'Europe/London' })); return now - (d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()) * 1000 - (now % 1000); };
 
 // Turns a set of trains into what the screen draws. Shared by the live and simulated sources.
 export function summarise(trains, { cancelledToday, seenToday, series, hourAgo, sample, now = Date.now() }) {
@@ -129,6 +130,33 @@ export function liveByUid() {
 export const operatorName = (atoc) => OPERATORS[atoc] || '';
 // The timetables come from server/schedule.js, handed over in server.js: ({uid, headcode, tiploc, at}) → {route:[{name,lat,lon,t,stop}], atoc} or null.
 export const useSchedules = (fn) => { live.match = fn; };
+// What the feed has said is kept through a restart (an update, a change by Claude), or every train would show its bare
+// timetable until its next report. Timetables are not kept: each train's is looked up again. Written only when the
+// server is told to stop, so the card is not worn; after a plug-pull the reports start afresh.
+const REPORTS = 'reports.json', FRESH = 10 * 60e3;
+export function packReports(state, now = Date.now()) {
+  const trains = [...state.trains].map(([id, { plan, ...t }]) => {
+    const at = plan && t.anchor ? plan.route[t.anchor.i] : null, g = at && GEO.find((x) => x[1] === at.name && x[2] === at.lat && x[3] === at.lon);
+    return [id, t, g ? { uid: plan.uid, headcode: plan.headcode, tiploc: g[0], at: t.anchor.t } : null];
+  });
+  return { at: now, day: state.day, trains, uids: [...(state.uids || [])], uidsBefore: [...(state.uidsBefore || [])], cancelled: [...state.cancelled], seen: [...state.seen], slots: [...state.slots], yesterday: [...state.yesterday] };
+}
+export function unpackReports(state, j, now = Date.now()) {
+  if (!j || j.day !== dayStart(now)) return false; // another day's: its trains and counts are over
+  state.day = j.day; for (const k of ['uids', 'uidsBefore', 'slots', 'yesterday']) state[k] = new Map(j[k]);
+  for (const k of ['cancelled', 'seen']) state[k] = new Set(j[k]);
+  if (now - j.at > FRESH || now < j.at) return true; // off for a while: where the trains were no longer says where they are
+  for (const [id, t, find] of j.trains) {
+    const plan = find && state.match ? state.match(find) : null, same = plan?.route[t.anchor.i]?.t === t.anchor?.t;
+    const { anchor, ...rest } = t; state.trains.set(id, plan && same ? { ...rest, plan, anchor } : rest);
+  }
+  return true;
+}
+export function keepReports(dataDir) { if (live.started && live.lastMsg) writeSafe(path.join(dataDir, REPORTS), JSON.stringify(packReports(live))); }
+export function restoreReports(dataDir) {
+  const f = path.join(dataDir, REPORTS); if (!live.started || !existsSync(f)) return;
+  try { unpackReports(live, JSON.parse(readFileSync(f, 'utf8'))); } catch { /* damaged: they come in afresh */ }
+}
 // How far along its timetable a train is: timetable time at its last station report, plus the time since, but never
 // more than ten minutes on, so a train that has stopped reporting does not sail away.
 const RUN_ON = 10 * 60e3;
