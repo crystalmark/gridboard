@@ -189,9 +189,9 @@ b { font-variant-numeric:tabular-nums; }
 .f-call time { font-variant-numeric:tabular-nums; color:var(--dim); font-size:1.15rem; }
 .f-after { font-size:.95rem; color:var(--dim); padding:.5rem .9rem; }
 .f-after:empty { display:none; }
-#f-zoom { position:absolute; right:.7rem; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; align-items:center; gap:.3rem; z-index:1; }
-#f-zoom button { width:3.6rem; height:3.6rem; font:700 2.2rem/1 system-ui, sans-serif; color:var(--text); background:color-mix(in srgb, var(--card) 90%, transparent); border:.12rem solid var(--line); border-radius:.7rem; }
-#f-zoom button:active { background:var(--accent); color:var(--bg); }
+#f-zoom, #t-zoom { position:absolute; left:auto; bottom:auto; right:.7rem; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; align-items:center; gap:.3rem; z-index:1; }
+#f-zoom button, #t-zoom button { width:3.6rem; height:3.6rem; font:700 2.2rem/1 system-ui, sans-serif; color:var(--text); background:color-mix(in srgb, var(--card) 90%, transparent); border:.12rem solid var(--line); border-radius:.7rem; }
+#f-zoom button:active, #t-zoom button:active { background:var(--accent); color:var(--bg); }
 #f-miles { font-size:.8rem; color:var(--dim); text-align:center; }
 .f-sample { right:auto; left:.7rem; }
 
@@ -311,7 +311,6 @@ b { font-variant-numeric:tabular-nums; }
 #quick button:active { color:var(--text); border-color:var(--text); } #quick + #clock { margin-left:.8rem; }
 @media (orientation: portrait) { #quick { margin-left:auto; } }
 .keyline { margin:.3rem 0 0; font-size:1.15rem; } .keyline code { font:700 1.25rem ui-monospace, monospace; background:color-mix(in srgb, var(--line) 60%, transparent); border-radius:.3rem; padding:.1rem .45rem; user-select:all; }
-#t-zoom { bottom:2.3rem; }
 .sheet-actions.places { flex-direction:column; align-items:stretch; } .sheet-actions.places button { text-align:left; }
 
 /* Small print, at a size that can be read from a chair, and larger again with "Large" text (--s). */
