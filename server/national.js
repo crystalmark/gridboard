@@ -97,6 +97,7 @@ export function applyTrust(state, msg, now = Date.now()) {
   if (!id) return;
   if (type === '0001') { if (b.train_uid) (state.uids ||= new Map()).set(id, b.train_uid.trim()); return; } // activation: which schedule this train runs to
   if (type === '0002') { state.cancelled.add(id); state.trains.delete(id); return; }
+  if (type === '0005') { state.cancelled.delete(id); return; } // running after all
   if (type !== '0003') return;
   state.seen.add(id);
   if (b.train_terminated === 'true') { state.trains.delete(id); return; }
@@ -107,6 +108,7 @@ export function applyTrust(state, msg, now = Date.now()) {
   // it the train is (anchor): from there the dot runs on at timetable pace until the next report corrects it.
   const due = now - (b.variation_status === 'LATE' ? mins : b.variation_status === 'EARLY' ? -mins : 0) * 60e3;
   const plan = prev?.plan || (g && state.match ? state.match({ uid, headcode, tiploc: g[0], at: due }) : null);
+  if (plan?.uid && !uid) (state.uids ||= new Map()).set(id, plan.uid); // its activation was missed: known by its timetable
   let anchor = prev?.anchor || null;
   if (plan && g) {
     let at = -1; plan.route.forEach((p, i) => { if (p.lat === g[2] && p.lon === g[3] && (at < 0 || Math.abs(p.t - due) < Math.abs(plan.route[at].t - due))) at = i; });
@@ -124,12 +126,22 @@ export function applyTrust(state, msg, now = Date.now()) {
 export function liveByUid() {
   const by = new Map();
   for (const [id, t] of live.trains) { const uid = t.uid || t.plan?.uid; if (!uid) continue; const l = by.get(uid) || []; l.push({ id, late: t.late || 0, at: t.anchor ? t.anchor.i : null, start: t.plan ? t.plan.route[0].t : null, seenAt: t.seenAt }); by.set(uid, l); }
-  const cancelled = new Set(); for (const id of live.cancelled) { const u = live.uids?.get(id) || live.uidsBefore?.get(id); if (u) cancelled.add(u); }
+  const cancelled = new Set(), today = dayMark(Date.now()); for (const id of live.cancelled) { if (id.slice(-2) !== today) continue; const u = live.uids?.get(id) || live.uidsBefore?.get(id); if (u) cancelled.add(u); }
   return { by, cancelled, connected: live.connected, started: live.started };
 }
 export const operatorName = (atoc) => OPERATORS[atoc] || '';
 // The timetables come from server/schedule.js, handed over in server.js: ({uid, headcode, tiploc, at}) → {route:[{name,lat,lon,t,stop}], atoc} or null.
-export const useSchedules = (fn) => { live.match = fn; };
+export const useSchedules = (fn, advertised) => { live.match = fn; live.advertised = advertised; };
+// A train's id ends with the day of the month it set off, so yesterday's or tomorrow's run of a train is not taken for today's.
+const dayMark = (now) => new Date(dayStart(now) + 12 * 3600e3).toISOString().slice(8, 10);
+// Today's passenger trains cancelled, and all heard of. Network Rail also "cancels" freight that was not needed, empty
+// trains, and trains the timetable had already dropped, thousands a day: only trains in today's public timetable count.
+// Nulls when no timetable is held to tell them apart.
+export function passengerDay(state, now = Date.now()) {
+  const ads = state.advertised?.(now), today = dayMark(now); if (!ads) return { cancelledToday: null, seenToday: null };
+  const count = (ids) => { const s = new Set(); for (const id of ids) { const u = id.slice(-2) === today && (state.uids?.get(id) || state.uidsBefore?.get(id)); if (u && ads.has(u)) s.add(u); } return s; };
+  const off = count(state.cancelled), seen = count(state.seen); return { cancelledToday: off.size, seenToday: new Set([...off, ...seen]).size };
+}
 // What the feed has said is kept through a restart (an update, a change by Claude), or every train would show its bare
 // timetable until its next report. Timetables are not kept: each train's is looked up again. Written only when the
 // server is told to stop, so the card is not worn; after a plug-pull the reports start afresh.
@@ -235,14 +247,14 @@ function connect(user, pass, gen = live.gen) {
 }
 function liveSnapshot(now) {
   const start = dayStart(now);
-  if (start !== live.day) { live.yesterday = live.slots; live.slots = new Map(); live.cancelled.clear(); live.seen.clear(); live.day = start; live.uidsBefore = live.uids; live.uids = new Map(); } // yesterday's activations are kept one more day for trains still running, then dropped
+  if (start !== live.day) { live.yesterday = live.slots; live.slots = new Map(); live.cancelled = new Set([...live.cancelled].filter((id) => id.slice(-2) === dayMark(now))); live.seen.clear(); live.day = start; live.uidsBefore = live.uids; live.uids = new Map(); } // yesterday's activations are kept one more day for trains still running, then dropped
   for (const [id, t] of live.trains) if (now - t.seenAt > 45 * 60e3) live.trains.delete(id); // not heard of: finished or off the map
   const trains = [...live.trains].map(([id, t]) => { const a = whereIs(t, now), b = whereIs(t, now + AHEAD_MS); return { ...t, id, ...a, lat2: b.lat, lon2: b.lon, cancelled: false }; });
   const slot = Math.floor((now - start) / SLOT);
   live.slots.set(slot, { passenger: trains.filter((t) => !t.freight).length, freight: trains.filter((t) => t.freight).length });
   const series = []; for (let i = 0; i < 144; i++) { const s = i <= slot ? live.slots.get(i) : live.yesterday.get(i); series.push({ t: new Date(start + i * SLOT).toISOString(), passenger: s?.passenger ?? null, freight: s?.freight ?? null }); }
   const ago = live.slots.get(slot - 6);
-  return { ...summarise(trains, { cancelledToday: live.cancelled.size, seenToday: live.seen.size + live.cancelled.size, series, hourAgo: ago ? ago.passenger + ago.freight : null, sample: false, now }), feed: { connected: live.connected, error: live.error, lastMessageSecondsAgo: live.lastMsg ? Math.round((now - live.lastMsg) / 1000) : null } };
+  return { ...summarise(trains, { ...passengerDay(live, now), series, hourAgo: ago ? ago.passenger + ago.freight : null, sample: false, now }), feed: { connected: live.connected, error: live.error, lastMessageSecondsAgo: live.lastMsg ? Math.round((now - live.lastMsg) / 1000) : null } };
 }
 
 let ticking = null;

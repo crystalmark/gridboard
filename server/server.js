@@ -19,7 +19,7 @@ import { GEO, placeOf, stationNamed, trainNear, trainById, startNational, nation
 import { followSnapshot } from './follow.js';
 import { plannedJourney } from './board.js';
 import { keepScreenTurned, turnNow, keepBrightness, dimNow, canDim } from './screen.js';
-import { startSchedule, scheduleStatus, addVstp, findSchedule } from './schedule.js';
+import { startSchedule, scheduleStatus, addVstp, findSchedule, advertisedOn } from './schedule.js';
 import { steamSnapshot, sampleCharters, liveCharters, approach } from './charters.js';
 import { ORIENTATIONS, brightnessAt } from '../public/shared.js';
 import { openSecrets, secret, saveSecrets } from './secrets.js';
@@ -46,7 +46,7 @@ let vstpKept = false; // the first late plan after each start is kept as it arri
 onVstp((m) => { if (!vstpKept) { vstpKept = true; try { writeFileSync(path.join(DATA, 'vstp-example.json'), JSON.stringify(m, null, 1)); } catch { /* not needed */ } } addVstp(m); });
 startNational(DATA);
 startSchedule(DATA);
-useSchedules(findSchedule);
+useSchedules(findSchedule, advertisedOn);
 restoreReports(DATA);
 // Told to stop (an update, a restart): keep what the trains have reported, for the next start.
 process.on('SIGTERM', () => { try { keepReports(DATA); } catch (e) { console.error('reports not kept:', e.message); } process.exit(0); });

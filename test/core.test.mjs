@@ -596,3 +596,15 @@ test('what the trains have reported survives a restart', async () => {
   const later = fresh(() => plan); unpackReports(later, saved, now + 3600e3); assert.equal(later.trains.size, 0); assert.ok(later.cancelled.has('z'));
   assert.equal(unpackReports(fresh(), saved, now + 86400e3), false);
 });
+
+test('cancelled today counts only trains the public could have caught, and only today\'s', async () => {
+  const { passengerDay, applyTrust } = await import('../server/national.js');
+  const now = Date.UTC(2026, 11, 23, 8, 40), ads = new Set(['P1', 'P2', 'P3']);
+  const st = { trains: new Map(), stanox: new Map(), cancelled: new Set(), seen: new Set(), uids: new Map([['171A01MP23', 'P1'], ['172A02MP23', 'P2'], ['175Q03MP23', 'E1'], ['171A03MP22', 'P3']]), advertised: () => ads };
+  const say = (type, id) => applyTrust(st, { header: { msg_type: type }, body: { train_id: id } }, now);
+  for (const id of ['171A01MP23', '175Q03MP23', '171A03MP22', '656X99MP23']) say('0002', id); // a passenger train, an empty one, yesterday's, freight
+  st.seen.add('172A02MP23'); st.seen.add('171A01MP23'); // one that ran, and the cancelled one seen before it was stopped short
+  assert.deepEqual(passengerDay(st, now), { cancelledToday: 1, seenToday: 2 });
+  say('0005', '171A01MP23'); assert.equal(passengerDay(st, now).cancelledToday, 0); // reinstated
+  assert.equal(passengerDay({ ...st, advertised: () => null }, now).cancelledToday, null); // no timetable: not known, not 0
+});

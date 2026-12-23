@@ -221,5 +221,13 @@ export function specialsToday(now = Date.now()) {
   return [...state.list.filter((r) => dates.includes(r.date) && !over.has(key(r))), ...late].map((r) => { const base = midnight(r.date); return { uid: r.uid, headcode: r.headcode, operator: OPERATORS[r.atoc] || null, atoc: r.atoc, route: r.route.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, stop: p.stop, t: base + p.m * 60e3 })) }; })
     .filter((r) => r.route.at(-1).t > now - 30 * 60e3 && r.route[0].t < now + 20 * 3600e3);
 }
+// The schedule numbers of the trains the public can catch on a day (freight, empty trains and the like are left out),
+// or null when no timetable is held for it.
+let ads = { all: null, date: null, set: null };
+export function advertisedOn(now = Date.now()) {
+  const date = dayOf(now);
+  if (ads.all !== state.all || ads.date !== date) { const set = new Set(state.all.filter((r) => r.pub && r.date === date).map((r) => r.uid)); ads = { all: state.all, date, set: set.size ? set : null }; }
+  return ads.set;
+}
 export const _state = state;
 export const _index = index;
