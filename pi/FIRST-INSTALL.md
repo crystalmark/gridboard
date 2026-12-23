@@ -84,7 +84,7 @@ If it stops early, send me the last 30 lines.
 - [x] **Buttons that change things work**: tap ◐ and the theme changes. If a sheet says "Not changed",
       tell me: that is the check that a tap came from the display's own screen, and it needs adjusting for the
       Pi's browser. Nothing else in section 5 or 6 will work until it does.
-- [ ] ⚙ opens Settings. Show → Grid holds that screen; Take turns starts the rotation again.
+- [ ] ⚙ opens Settings. A screen picked from the menu stays, after a restart too; Show → Take turns switches by itself.
 - [x] Turn ↻: the picture turns **and touch still lands where you tap**. Try all four turns.
 - [ ] Text → Large: labels grow, the departure board stays whole. Try it in portrait too.
 - [ ] Power, Generators: tap a generator, then "Show all Britain". The details close and the whole country is back.

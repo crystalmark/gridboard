@@ -124,7 +124,7 @@ Every screen answers a tap with a sheet of detail in the same style (it closes a
 - Follow: any station on the map or in the list; the train's tag offers "stop following".
 - Steam: a tap on a train, on the map or in the list, follows it at once (one with no known route shows its details).
 - Beside the clock: ◐ steps through the themes, ⚙ opens settings (so does a tap on the clock). Settings has what the
-  display shows (take turns, or one screen all the time), theme, text size, turning the screen, wifi and accounts,
+  display shows (a screen picked from the menu stays; "Take turns" switches by itself), theme, text size, turning the screen, wifi and accounts,
   and the place. "Large" text enlarges the labels and notes; the big figures and the board stay as they are.
 - Night dimming: from 22:30 to 06:30 the screen drops to a quarter brightness. A touch brings it to full for two
   minutes. Settings has Off, Dim and Screen off; other hours or another level through Claude ("dim the screen from

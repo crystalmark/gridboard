@@ -11,8 +11,8 @@ const FUEL_ORDER = ['nuclear', 'biomass', 'hydro', 'gas', 'coal', 'imports', 'st
 
 let config = null, version = 0, build = null, customViews = [];
 let shown = null;                 // the view on screen
-let override = null;              // { view, until }: a tap on a tab holds that view for ten minutes
-let wasCountry = null;
+let override = null;              // { view, until }: holds a view for a while over the saved one
+let wasCountry = null, choosing = 0;
 // A reload of the page (the code was updated, or someone pressed refresh) comes back to the screen that was showing,
 // not to the saved view: the screen and how long it was being held are noted every second, and picked up again if
 // the note is under a minute old. Kept for this tab only.
@@ -27,6 +27,7 @@ const track = (name, p) => p.then((v) => { failing.delete(name); setStatus(); re
 async function pollConfig() {
   try {
     const j = await track('config', getJson(`api/config?seen=${version}&view=${encodeURIComponent(shown || '')}&country=${country}`));
+    if (choosing) return; // a screen has just been picked and is being saved: these settings are from before it
     if (build && j.build !== build) return location.reload(); // the display's software was updated
     build = j.build;
     showAsk(j.ask);
@@ -698,7 +699,7 @@ async function act(what) {
   // Following (or stopping) changes the view, and a new board station is shown on the Trains screen; everything else
   // is a change to the screen being looked at, which stays up.
   const view = what.do === 'station' ? 'trains' : shown, moves = what.do === 'follow' || what.do === 'followTrain' || what.do === 'followPlan' || what.do === 'unfollow';
-  await pollConfig(); override = moves ? null : { view, until: Date.now() + 10 * 60e3 }; tick();
+  await pollConfig(); override = moves ? null : { view, until: Date.now() + 10 * 60e3 }; tick(); if (what.do === 'station') choose(view);
   if (what.do === 'station' || what.do === 'board') loadTrains();
 }
 // Settings: a tap on the clock. Theme, text size, which way up the screen is, and the way into setup.
@@ -1315,7 +1316,21 @@ const REGIONS = [
 ];
 const inPower = (v) => ['world', 'europe', 'country', 'countrygrid', 'grid', 'power'].includes(v);
 const ease = (f) => (f < 0.5 ? 4 * f ** 3 : 1 - (-2 * f + 2) ** 3 / 2);
-const holdView = (view, ms = 10 * 60e3) => { override = { view, until: Date.now() + ms }; tick(); };
+const holdView = (view, ms = 10 * 60e3) => { override = { view, until: Date.now() + ms }; tick(); choose(view); };
+// A screen picked is saved as the one to show, so it stays until another is picked (and comes back after a power cut).
+// The hold above covers the moment before it is saved, and a timetable of screens that says otherwise just now.
+let chosen = Promise.resolve();
+function choose(view) {
+  const place = isAbroad(view) ? country : null; if (config.view === view && (!place || config.country === place)) return;
+  choosing++;
+  chosen = chosen.then(async () => {
+    try {
+      const r = await (await fetch('api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'choose', view, ...(place ? { country: place } : {}) }) })).json();
+      if (r?.ok && r.version === version + 1) { version = r.version; config = { ...config, view, ...(place ? { country: place } : {}) }; } // nothing else has changed: no need to read it all again
+    } catch { /* not the display's own screen, or it is restarting: the hold still applies */ }
+    choosing--;
+  });
+}
 const globeSize = () => { const cv = $('gmap'), w = cv.clientWidth, h = cv.clientHeight; return { w, h, R: Math.min(w, h) * 0.44, near: (Math.min(h / 3650, w / 3300) * 111 * 180) / Math.PI }; }; // near: as large as the map of Europe is drawn
 async function loadWorld() {
   if (shown !== 'world') return;

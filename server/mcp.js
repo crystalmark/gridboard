@@ -213,7 +213,7 @@ export function createMcp({ store, device, access }) {
     const due = resolveView(c);
     const view = !VIEWS.includes(due) ? due : showing.view || due; // a custom view due now is the one being worked on, even if the screen has not caught up
     const lines = [`Screen: ${showing.summary}`, `View due now: ${due} (UK time ${londonNow().hhmm}).`];
-    if (showing.on && showing.view !== due && c.view !== 'auto') lines.push(`The screen has not switched to "${due}" yet: it checks every ten seconds (or the owner has tapped another tab, which lasts two minutes). Preview again shortly.`);
+    if (showing.on && showing.view !== due && c.view !== 'auto') lines.push(`The screen has not switched to "${due}" yet: it checks every ten seconds (or something is open on it, which closes by itself). Preview again shortly.`);
     if (brightnessAt(c) < 100) lines.push(`Night dimming is in force (${c.night.from}–${c.night.to}): the screen is ${c.night.brightness === 0 ? 'off' : `at ${c.night.brightness}%`} unless someone has just touched it. A photograph is not darkened.`);
     try {
       if (view === 'steam') {

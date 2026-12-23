@@ -62,13 +62,22 @@ export function openStore(dir) {
       if (r.error) return r;
       return { state: commit(r.config, what, quiet) };
     },
+    // A screen picked from the menu stays until another is picked. Not a step to undo, and undoing something else (a
+    // theme, say) must not move the screen, so the earlier settings kept for undo take the new choice too.
+    choose(view, country) {
+      const c = state.config, patch = { view, ...(country ? { country } : {}) };
+      const r = mergeConfig(c, { ...patch, ...(view === 'follow' && c.view !== 'follow' ? { viewBefore: c.view } : {}) }, listCustom());
+      if (r.error) return r;
+      state.history = state.history.map((h) => ({ ...h, config: { ...h.config, ...patch } }));
+      return { state: commit(r.config, 'screen', true) };
+    },
     // Following a train takes over the screen; what was chosen before is remembered and comes back afterwards.
     follow(target, what, extra = {}) {
       return this.update({ follow: target, view: 'follow', ...extra, ...(state.config.view !== 'follow' ? { viewBefore: state.config.view } : {}) }, what);
     },
     unfollow(what = 'stop following', opts = {}) {
       const c = state.config, was = c.viewBefore;
-      const back = was && was !== 'follow' && (was === 'auto' || VIEWS.includes(was) || listCustom().includes(was)) ? was : 'auto';
+      const back = was && was !== 'follow' && (was === 'auto' || VIEWS.includes(was) || listCustom().includes(was)) ? was : 'grid';
       return this.update({ follow: null, viewBefore: null, ...(c.view === 'follow' ? { view: back } : {}) }, what, opts);
     },
     undo() {
@@ -77,7 +86,7 @@ export function openStore(dir) {
       // A view that has since been deleted cannot come back as the one on show.
       const r = mergeConfig(DEFAULT_CONFIG, prev.config, listCustom());
       const undone = state.what;
-      state = { ...state, version: state.version + 1, updatedAt: new Date().toISOString(), config: r.error ? { ...prev.config, view: 'auto', rotateViews: ['grid', 'trains'], schedule: [] } : r.config, what: `undo of: ${undone}`, history: rest };
+      state = { ...state, version: state.version + 1, updatedAt: new Date().toISOString(), config: r.error ? { ...prev.config, view: 'grid', rotateViews: ['grid', 'trains'], schedule: [] } : r.config, what: `undo of: ${undone}`, history: rest };
       save();
       return { state, undone };
     },
@@ -123,7 +132,7 @@ export function openStore(dir) {
       mkdirSync(trashDir(''), { recursive: true }); rmSync(trashDir(name), { recursive: true, force: true }); renameSync(customDir(name), trashDir(name));
       // Take the deleted view out of anything that points at it, so the screen never shows a hole.
       const c = structuredClone(state.config);
-      if (c.view === name) c.view = 'auto';
+      if (c.view === name) c.view = 'grid';
       c.rotateViews = c.rotateViews.filter((v) => v !== name); if (c.rotateViews.length < 2) c.rotateViews = ['grid', 'trains'];
       c.schedule = c.schedule.filter((r) => r.view !== name);
       commit(c, `deleted view ${name}`);

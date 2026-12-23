@@ -216,6 +216,7 @@ const server = http.createServer(async (req, res) => {
       if (b.do === 'follow') { const from = st(b.from), to = st(b.to); if (from && to) { patch = { follow: { from, to }, view: 'follow', ...before }; why = `follow ${from.name} to ${to.name}`; } }
       if (b.do === 'followTrain') { const t = trainById(String(b.id || '')); if (t?.canFollow) { patch = { follow: { train: t.id }, view: 'follow', ...before }; why = `follow ${t.headcode}`; } }
       if (b.do === 'followPlan') { const t = plannedJourney(String(b.plan || '')); if (!t) return json(res, 200, { ok: false, message: 'That train has finished its run.' }); patch = { follow: { plan: String(b.plan) }, view: 'follow', ...before }; why = `follow the ${t.title}`; }
+      if (b.do === 'choose') { const r = store.choose(String(b.view), /^[a-z]{2}$/.test(b.country) ? b.country : null); return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true, version: r.state.version }); }
       if (b.do === 'unfollow') { const r = store.unfollow(); return json(res, 200, r.error ? { ok: false, message: r.error } : { ok: true }); }
       if (b.do === 'place' && typeof b.name === 'string') { patch = { place: { name: b.name, lat: Number(b.lat), lon: Number(b.lon) }, ...(b.postcode ? { postcode: String(b.postcode) } : {}) }; why = `place ${b.name}`; }
       if (b.do === 'steamSite') { const x = stationNamed(b.name); if (x) { patch = { steam: { site: { name: x.name, lat: x.lat, lon: x.lon } } }; why = `steam watch ${x.name}`; } }

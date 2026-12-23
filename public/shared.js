@@ -15,7 +15,7 @@ export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 export const VIEW_MAY_READ = /^\/api\/(grid|freq|power|power\/regions|power\/plant|world|europe|europe\/grid|europe\/freq|europe\/outlines|trains|rail|rail\/stations|rail\/tracks|rail\/train|follow|steam|station|config)(\?[^#]*)?$/;
 
 export const DEFAULT_CONFIG = {
-  view: 'auto',                    // 'grid' | 'trains' | 'auto' (take turns) | the name of a custom view
+  view: 'grid',                    // the screen last chosen: a built-in or custom view, or 'auto' (take turns)
   rotateSeconds: 60,               // how long each view stays up when view is 'auto'
   rotateViews: ['grid', 'trains'], // what 'auto' takes turns between
   schedule: [],                    // [{ from: '06:30', to: '09:30', view: 'trains', days: ['mon', ...] }] first match wins

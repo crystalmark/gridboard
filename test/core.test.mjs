@@ -77,7 +77,7 @@ test('store: changes, undo, custom views and what happens when a view in use is 
   assert.ok(s.update({ view: 'tides', schedule: [{ from: '08:00', to: '09:00', view: 'tides' }] }).state);
   const v = s.get().version;
   assert.ok(s.deleteCustom('tides').ok);
-  assert.equal(s.get().config.view, 'auto'); assert.deepEqual(s.get().config.schedule, []); assert.ok(s.get().version > v);
+  assert.equal(s.get().config.view, 'grid'); assert.deepEqual(s.get().config.schedule, []); assert.ok(s.get().version > v);
   s.update({ theme: 'amber' }, 'theme'); assert.equal(s.undo().undone, 'theme'); assert.equal(s.get().config.theme, 'dark');
   assert.equal(s.customPath('../etc'), null);
 });
@@ -372,8 +372,8 @@ test('following a train: the screen goes back to what it showed before, and a tr
   assert.ok(s.follow(ends, 'follow').state); assert.equal(s.get().config.view, 'follow'); assert.equal(s.get().config.viewBefore, 'tides');
   s.follow({ ...ends, to: { crs: 'HGT', name: 'Harrogate' } }, 'follow another'); assert.equal(s.get().config.viewBefore, 'tides');
   s.unfollow(); assert.equal(s.get().config.view, 'tides'); assert.equal(s.get().config.follow, null); assert.equal(s.get().config.viewBefore, null);
-  // The view it would go back to has since been deleted: take turns instead.
-  s.follow(ends, 'follow'); s.deleteCustom('tides'); s.follow(ends, 'follow'); s.unfollow(); assert.equal(s.get().config.view, 'auto');
+  // The view it would go back to has since been deleted: the grid instead.
+  s.follow(ends, 'follow'); s.deleteCustom('tides'); s.follow(ends, 'follow'); s.unfollow(); assert.equal(s.get().config.view, 'grid');
   // A finished train clears itself quietly: undo then reverses the owner's last change, not the display's.
   s.update({ theme: 'amber' }, 'theme'); s.follow(ends, 'follow'); const steps = s.get().history.length;
   s.unfollow('train finished', { quiet: true }); assert.equal(s.get().history.length, steps); assert.equal(s.get().config.follow, null);
@@ -607,4 +607,17 @@ test('cancelled today counts only trains the public could have caught, and only 
   assert.deepEqual(passengerDay(st, now), { cancelledToday: 1, seenToday: 2 });
   say('0005', '171A01MP23'); assert.equal(passengerDay(st, now).cancelledToday, 0); // reinstated
   assert.equal(passengerDay({ ...st, advertised: () => null }, now).cancelledToday, null); // no timetable: not known, not 0
+});
+
+test('the screen last chosen stays, through a restart and through undoing something else', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'gridboard-')), s = openStore(dir);
+  assert.equal(s.get().config.view, 'grid'); // a new display does not switch by itself
+  s.update({ view: 'auto' }, 'take turns'); s.update({ theme: 'amber' }, 'theme'); const steps = s.get().history.length;
+  assert.ok(s.choose('trains').state); assert.equal(s.get().history.length, steps); assert.equal(openStore(dir).get().config.view, 'trains');
+  assert.equal(s.undo().undone, 'theme'); assert.equal(s.get().config.theme, 'dark'); assert.equal(s.get().config.view, 'trains');
+  s.choose('countrygrid', 'de'); assert.equal(s.get().config.country, 'de'); assert.match(s.choose('nonsense').error, /Unknown view/);
+  // Back to the followed train from the menu: when it finishes, the screen chosen before it returns.
+  const ends = { from: { crs: 'YRK', name: 'York' }, to: { crs: 'LDS', name: 'Leeds' } };
+  s.follow(ends, 'follow'); s.choose('steam'); s.choose('follow'); s.unfollow(); assert.equal(s.get().config.view, 'steam');
+  s.follow(ends, 'follow'); s.choose('trains'); s.unfollow(); assert.equal(s.get().config.view, 'trains');
 });
